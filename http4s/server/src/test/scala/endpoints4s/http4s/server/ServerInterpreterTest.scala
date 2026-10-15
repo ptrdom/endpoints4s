@@ -10,7 +10,8 @@ import endpoints4s.algebra.server.{
   JsonEntitiesFromSchemasTestSuite,
   SumTypedEntitiesTestSuite,
   TextEntitiesTestSuite,
-  WebSocketsWithHandshakeHeadersTestSuite
+  WebSocketsWithHandshakeHeadersTestSuite,
+  JsonWebSocketsTestSuite
 }
 import org.http4s.server.Router
 import org.http4s.server.websocket.WebSocketBuilder2
@@ -28,6 +29,7 @@ class ServerInterpreterTest
     with SumTypedEntitiesTestSuite[EndpointsTestApi]
     with AssetsTestSuite[EndpointsTestApi]
     with WebSocketsWithHandshakeHeadersTestSuite[EndpointsTestApi]
+    with JsonWebSocketsTestSuite[EndpointsTestApi]
     with AssetsResourcesTest {
 
   val serverApi = new EndpointsTestApi

@@ -3,8 +3,12 @@ package endpoints4s.sttp.client
 import _root_.sttp.capabilities.{WebSockets => SttpWebSockets}
 import _root_.sttp.client3.SttpBackend
 import _root_.sttp.client3.httpclient.HttpClientFutureBackend
-import endpoints4s.algebra
-import endpoints4s.algebra.client.{WebSocketExchange, WebSocketsWithHandshakeHeadersTestSuite}
+import endpoints4s.{Codec, algebra}
+import endpoints4s.algebra.client.{
+  JsonWebSocketsTestSuite,
+  WebSocketExchange,
+  WebSocketsWithHandshakeHeadersTestSuite
+}
 
 import scala.concurrent.Future
 
@@ -13,10 +17,18 @@ class WebSocketsTestClient(
     val webSocketBackend: SttpBackend[Future, SttpWebSockets]
 ) extends Endpoints(address, webSocketBackend)
     with WebSocketsWithHandshakeHeaders[Future]
+    with JsonEntitiesFromCodecs[Future]
+    with JsonWebSocketMessages[Future]
     with algebra.WebSocketsWithHandshakeHeadersTestApi
+    with algebra.JsonWebSocketsFromSchemasTestApi
+    with endpoints4s.ujson.JsonSchemas {
+
+  def stringCodec[A](implicit codec: JsonCodec[A]): Codec[String, A] = codec.stringCodec
+}
 
 class WebSocketsTestHttpClient
-    extends WebSocketsWithHandshakeHeadersTestSuite[WebSocketsTestClient] {
+    extends WebSocketsWithHandshakeHeadersTestSuite[WebSocketsTestClient]
+    with JsonWebSocketsTestSuite[WebSocketsTestClient] {
 
   val backend = HttpClientFutureBackend()
 
@@ -46,6 +58,7 @@ class WebSocketsTestHttpClient
 
   webSocketsTestSuite()
   webSocketsWithHandshakeHeadersTestSuite()
+  jsonWebSocketsTestSuite()
 
   override def afterAll(): Unit = {
     backend.close()

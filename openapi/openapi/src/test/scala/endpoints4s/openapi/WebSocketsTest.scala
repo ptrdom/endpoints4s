@@ -8,8 +8,10 @@ class WebSocketsTest extends AnyWordSpec {
 
   object WebSocketsDocs
       extends algebra.WebSocketsWithHandshakeHeadersTestApi
+      with algebra.JsonWebSocketsFromSchemasTestApi
       with Endpoints
-      with WebSocketsWithHandshakeHeaders {
+      with WebSocketsWithHandshakeHeaders
+      with JsonWebSocketMessages {
 
     val documentation: ujson.Value =
       ujson.read(
@@ -18,7 +20,8 @@ class WebSocketsTest extends AnyWordSpec {
             greetingWebSocket,
             binaryEchoWebSocket,
             subprotocolWebSocket,
-            headersWebSocket
+            headersWebSocket,
+            jsonWebSocket
           )
         )
       )
@@ -73,6 +76,20 @@ class WebSocketsTest extends AnyWordSpec {
           "prefix" -> "path",
           "X-Suffix" -> "header"
         )
+      )
+    }
+
+    "document JSON messages with references to the components" in {
+      val reference = ujson.Obj("$ref" -> "#/components/schemas/WebSocketUser")
+      assert(
+        operation("/ws/json")("x-websocket")("clientMessages") == ujson.Obj(
+          "type" -> "text",
+          "contentType" -> "application/json",
+          "schema" -> reference
+        )
+      )
+      assert(
+        WebSocketsDocs.documentation("components")("schemas").obj.keySet.contains("WebSocketUser")
       )
     }
 

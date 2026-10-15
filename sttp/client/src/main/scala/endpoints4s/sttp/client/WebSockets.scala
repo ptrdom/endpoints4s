@@ -309,3 +309,11 @@ trait WebSocketsWithHandshakeHeaders[R[_]]
     }
 
 }
+
+/** Interpreter for the [[algebra.JsonWebSocketMessages]] algebra in the [[endpoints4s.sttp.client]] family.
+  *
+  * Requires a JSON entities interpreter (e.g., `JsonEntitiesFromSchemas`) to be mixed in.
+  *
+  * @group interpreters
+  */
+trait JsonWebSocketMessages[R[_]] extends algebra.JsonWebSocketMessagesFromCodecs with WebSockets[R]

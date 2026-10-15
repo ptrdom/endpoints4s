@@ -4,7 +4,11 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.implicits._
 import endpoints4s.algebra
-import endpoints4s.algebra.client.{WebSocketExchange, WebSocketsWithHandshakeHeadersTestSuite}
+import endpoints4s.algebra.client.{
+  JsonWebSocketsTestSuite,
+  WebSocketExchange,
+  WebSocketsWithHandshakeHeadersTestSuite
+}
 import org.http4s.Uri
 import org.http4s.client.Client
 import org.http4s.client.websocket.WSClientHighLevel
@@ -19,10 +23,14 @@ class TestWebSocketsClient(
     val webSocketClient: WSClientHighLevel[IO]
 ) extends Endpoints[IO](authority, scheme, client)
     with WebSocketsWithHandshakeHeaders
+    with JsonEntitiesFromSchemas
+    with JsonWebSocketMessages
     with algebra.WebSocketsWithHandshakeHeadersTestApi
+    with algebra.JsonWebSocketsFromSchemasTestApi
 
 class Http4sClientWebSocketsTest
-    extends WebSocketsWithHandshakeHeadersTestSuite[TestWebSocketsClient] {
+    extends WebSocketsWithHandshakeHeadersTestSuite[TestWebSocketsClient]
+    with JsonWebSocketsTestSuite[TestWebSocketsClient] {
 
   val ((httpClient, webSocketClient), shutdown) =
     (JdkHttpClient.simple[IO], JdkWSClient.simple[IO]).tupled.allocated.unsafeRunSync()
@@ -56,6 +64,7 @@ class Http4sClientWebSocketsTest
       .unsafeToFuture()
 
   webSocketsTestSuite()
+  jsonWebSocketsTestSuite()
   webSocketsWithHandshakeHeadersTestSuite()
 
   override def afterAll(): Unit = {

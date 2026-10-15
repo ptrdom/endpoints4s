@@ -27,6 +27,7 @@ class ServerInterpreterTest
     with algebra.server.SumTypedEntitiesTestSuite[EndpointsCodecsTestApi]
     with algebra.server.ContentEncodingTestSuite[EndpointsCodecsTestApi]
     with algebra.server.WebSocketsWithHandshakeHeadersTestSuite[EndpointsCodecsTestApi]
+    with algebra.server.JsonWebSocketsTestSuite[EndpointsCodecsTestApi]
     with ScalatestRouteTest {
 
   val serverApi = new EndpointsCodecsTestApi

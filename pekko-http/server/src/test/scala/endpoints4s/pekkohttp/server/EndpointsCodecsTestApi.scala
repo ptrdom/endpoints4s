@@ -15,10 +15,14 @@ class EndpointsCodecsTestApi
     with algebra.BasicAuthenticationTestApi
     with algebra.SumTypedEntitiesTestApi
     with algebra.WebSocketsWithHandshakeHeadersTestApi
+    with algebra.JsonWebSocketsTestApi
     with JsonEntitiesFromCodecs
     with ChunkedJsonEntities
     with BasicAuthentication
-    with WebSocketsWithHandshakeHeaders {
+    with WebSocketsWithHandshakeHeaders
+    with JsonWebSocketMessages {
+
+  def webSocketUserCodec: JsonCodec[algebra.User] = userCodec
 
   val webSocketMessageDecodingErrors = new ConcurrentLinkedQueue[String]()
 

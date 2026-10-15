@@ -78,3 +78,24 @@ trait WebSocketsDocs extends Endpoints with WebSockets {
   //#message-xmap
 
 }
+
+//#json-messages
+case class ChatMessage(author: String, text: String)
+
+trait JsonChatEndpoints extends Endpoints with JsonEntitiesFromSchemas with JsonWebSocketMessages {
+
+  implicit val chatMessageSchema: JsonSchema[ChatMessage] =
+    (field[String]("author") zip field[String]("text"))
+      .xmap((ChatMessage.apply _).tupled)(message => (message.author, message.text))
+
+  // Client and server exchange JSON documents in text messages
+  val jsonChat: WebSocketEndpoint[Unit, Unit, ChatMessage, ChatMessage] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "chat"),
+      webSocketHandshakeResponse,
+      jsonWebSocketMessage[ChatMessage],
+      jsonWebSocketMessage[ChatMessage]
+    )
+
+}
+//#json-messages

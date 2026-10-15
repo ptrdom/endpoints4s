@@ -33,8 +33,13 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
 
   /** @param messageType `"text"` or `"binary"`
     * @param schema      Schema of the message content
+    * @param contentType Media type of the message content, if known (e.g., `application/json`)
     */
-  case class DocumentedWebSocketMessage(messageType: String, schema: Schema)
+  case class DocumentedWebSocketMessage(
+      messageType: String,
+      schema: Schema,
+      contentType: Option[String] = None
+  )
 
   type WebSocketMessage[A] = DocumentedWebSocketMessage
 
@@ -131,6 +136,9 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         serverMessage
       )
 
+    override def additionalSchemas: Seq[Schema] =
+      List(clientMessage.schema, serverMessage.schema)
+
     override lazy val item: PathItem = {
       // Document the endpoint as a regular endpoint, and then add the extension
       val operations =
@@ -144,9 +152,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
 
     private def webSocketExtension: _root_.ujson.Value = {
       def messageJson(message: DocumentedWebSocketMessage): _root_.ujson.Value =
-        _root_.ujson.Obj(
-          "type" -> _root_.ujson.Str(message.messageType),
-          "schema" -> OpenApi.schemaJson(message.schema)
+        _root_.ujson.Obj.from(
+          List("type" -> _root_.ujson.Str(message.messageType)) ++
+            message.contentType.map("contentType" -> _root_.ujson.Str(_)) ++
+            List("schema" -> OpenApi.schemaJson(message.schema))
         )
       _root_.ujson.Obj(
         "clientMessages" -> messageJson(clientMessage),
@@ -229,5 +238,20 @@ trait WebSocketsWithHandshakeHeaders
       headers: RequestHeaders[H]
   )(implicit tupler: Tupler[A, H]): WebSocketHandshakeRequest[tupler.Out] =
     addHandshakeRequestHeaders(request, headers)
+
+}
+
+/** Interpreter for [[algebra.JsonWebSocketMessages]] that documents the JSON schema of the
+  * messages (see [[WebSockets]]).
+  *
+  * @group interpreters
+  */
+trait JsonWebSocketMessages
+    extends algebra.JsonWebSocketMessages
+    with WebSockets
+    with JsonEntitiesFromSchemas {
+
+  def jsonWebSocketMessage[A](implicit codec: JsonSchema[A]): WebSocketMessage[A] =
+    DocumentedWebSocketMessage("text", toSchema(codec.docs), Some("application/json"))
 
 }

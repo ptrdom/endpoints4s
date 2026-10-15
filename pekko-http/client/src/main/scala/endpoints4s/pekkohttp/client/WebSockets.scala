@@ -322,3 +322,11 @@ trait WebSocketsWithHandshakeHeaders
     }
 
 }
+
+/** Interpreter for the [[algebra.JsonWebSocketMessages]] algebra in the [[endpoints4s.pekkohttp.client]] family.
+  *
+  * Requires a JSON entities interpreter (e.g., `JsonEntitiesFromSchemas`) to be mixed in.
+  *
+  * @group interpreters
+  */
+trait JsonWebSocketMessages extends algebra.JsonWebSocketMessagesFromCodecs with WebSockets

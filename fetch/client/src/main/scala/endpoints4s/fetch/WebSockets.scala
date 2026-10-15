@@ -273,3 +273,11 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     new WebSocketEndpoint(request, response, clientMessage, serverMessage)
 
 }
+
+/** Interpreter for the [[algebra.JsonWebSocketMessages]] algebra in the [[endpoints4s.fetch]] family.
+  *
+  * Requires a JSON entities interpreter (e.g., `JsonEntitiesFromSchemas`) to be mixed in.
+  *
+  * @group interpreters
+  */
+trait JsonWebSocketMessages extends algebra.JsonWebSocketMessagesFromCodecs with WebSockets

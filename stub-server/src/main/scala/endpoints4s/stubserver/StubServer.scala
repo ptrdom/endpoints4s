@@ -569,6 +569,12 @@ object StubServer extends App {
             )
           case _ => badRequest
         }
+      case "ws" :: "json" :: Nil =>
+        // Replies with the same user, one year older
+        val age = "\"age\"\\s*:\\s*(\\d+)".r
+        upgrade.handleMessages(replyingWith { user =>
+          age.replaceAllIn(user, m => s""""age":${m.group(1).toInt + 1}""")
+        })
       case "ws" :: "headers-and-subprotocols" :: prefix :: Nil =>
         val offered = upgrade.requestedProtocols
         r.headers.find(_.is("x-suffix")) match {

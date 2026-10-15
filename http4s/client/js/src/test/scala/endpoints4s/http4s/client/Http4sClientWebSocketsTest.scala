@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.implicits._
 import endpoints4s.algebra
-import endpoints4s.algebra.client.{WebSocketExchange, WebSocketsTestSuite}
+import endpoints4s.algebra.client.{JsonWebSocketsTestSuite, WebSocketExchange, WebSocketsTestSuite}
 import org.http4s.Uri
 import org.http4s.client.websocket.WSClientHighLevel
 import org.http4s.dom.{FetchClientBuilder, WebSocketClient}
@@ -15,11 +15,16 @@ import scala.scalajs.concurrent.JSExecutionContext
 class TestWebSocketsClient(authority: Uri.Authority, scheme: Uri.Scheme)
     extends Endpoints[IO](authority, scheme, FetchClientBuilder[IO].create)
     with WebSockets
-    with algebra.WebSocketsTestApi {
+    with JsonEntitiesFromSchemas
+    with JsonWebSocketMessages
+    with algebra.WebSocketsTestApi
+    with algebra.JsonWebSocketsFromSchemasTestApi {
   val webSocketClient: WSClientHighLevel[IO] = WebSocketClient[IO]
 }
 
-class Http4sClientWebSocketsTest extends WebSocketsTestSuite[TestWebSocketsClient] {
+class Http4sClientWebSocketsTest
+    extends WebSocketsTestSuite[TestWebSocketsClient]
+    with JsonWebSocketsTestSuite[TestWebSocketsClient] {
 
   implicit override def executionContext: ExecutionContext = JSExecutionContext.queue
 
@@ -50,4 +55,5 @@ class Http4sClientWebSocketsTest extends WebSocketsTestSuite[TestWebSocketsClien
       .unsafeToFuture()
 
   webSocketsTestSuite()
+  jsonWebSocketsTestSuite()
 }

@@ -1,6 +1,11 @@
 package endpoints4s.algebra.server
 
-import endpoints4s.algebra.{WebSocketsTestApi, WebSocketsWithHandshakeHeadersTestApi}
+import endpoints4s.algebra.{
+  JsonWebSocketsTestApi,
+  User,
+  WebSocketsTestApi,
+  WebSocketsWithHandshakeHeadersTestApi
+}
 import org.apache.pekko.http.scaladsl.model.headers.RawHeader
 import org.apache.pekko.http.scaladsl.model.ws.{
   BinaryMessage,
@@ -345,6 +350,49 @@ trait WebSocketsWithHandshakeHeadersTestSuite[T <: WebSocketsWithHandshakeHeader
         val result = exchange(s"ws://localhost:$port/ws/headers/foo", Seq(TextMessage("foo")), 1)
         whenReady(result) { result =>
           result.status shouldEqual StatusCodes.BadRequest.intValue
+          ()
+        }
+      }
+    }
+  }
+}
+
+trait JsonWebSocketsTestSuite[T <: JsonWebSocketsTestApi] extends WebSocketsTestSuite[T] {
+
+  "WebSocket endpoints with JSON messages" should {
+
+    "exchange JSON messages" in {
+      serveWebSocketEndpoint[Unit, User, User](
+        serverApi.jsonWebSocket,
+        (_, user) => user.copy(age = user.age + 1)
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/json",
+          Seq(TextMessage("""{"name":"Alice","age":41}""")),
+          1
+        )
+        whenReady(result) { result =>
+          val replies = text(result.replies)
+          replies.size shouldEqual 1
+          replies.head should (include(""""name":"Alice"""") and include(""""age":42"""))
+          ()
+        }
+      }
+    }
+
+    "close the connection when a message does not contain a valid JSON document" in {
+      serveWebSocketEndpoint[Unit, User, User](
+        serverApi.jsonWebSocket,
+        (_, user) => user.copy(age = user.age + 1)
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/json",
+          Seq(TextMessage("not json"), TextMessage("""{"name":"Alice","age":41}""")),
+          2
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Nil
+          result.closeCode shouldEqual invalidMessageCloseCode
           ()
         }
       }

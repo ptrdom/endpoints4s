@@ -31,6 +31,16 @@ Messages are either text messages (`textWebSocketMessage`) or binary messages
 
 When a received message can not be decoded, the connection is terminated.
 
+### JSON messages
+
+The `JsonWebSocketMessages` algebra provides `jsonWebSocketMessage[A]`, which describes text
+messages containing JSON documents, given an implicit `JsonCodec[A]` (as provided by
+@ref[`JsonEntitiesFromSchemas`](json-entities.md) or `JsonEntitiesFromCodecs`):
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #json-messages }
+
+Interpreters provide a `JsonWebSocketMessages` trait to mix in, along with a JSON entities
+interpreter. The OpenAPI interpreter documents the JSON schema of the messages.
 ### Subprotocols
 
 In the opening handshake, the client can offer a list of

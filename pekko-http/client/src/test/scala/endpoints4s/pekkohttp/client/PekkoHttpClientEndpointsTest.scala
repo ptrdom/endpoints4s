@@ -30,7 +30,12 @@ class TestClient(settings: EndpointsSettings, val webSocketSettings: WebSocketSe
     with ChunkedJsonEntitiesTestApi
     with algebra.circe.CounterCodecCirce
     with WebSocketsWithHandshakeHeaders
+    with JsonWebSocketMessages
     with algebra.WebSocketsWithHandshakeHeadersTestApi
+    with algebra.JsonWebSocketsTestApi {
+
+  def webSocketUserCodec: JsonCodec[algebra.User] = userCodec
+}
 
 class PekkoHttpClientEndpointsTest
     extends algebra.client.EndpointsTestSuite[TestClient]
@@ -40,7 +45,8 @@ class PekkoHttpClientEndpointsTest
     with algebra.client.SumTypedEntitiesTestSuite[TestClient]
     with algebra.client.ChunkedEntitiesTestSuite[TestClient]
     with algebra.client.ChunkedJsonEntitiesTestSuite[TestClient]
-    with algebra.client.WebSocketsWithHandshakeHeadersTestSuite[TestClient] {
+    with algebra.client.WebSocketsWithHandshakeHeadersTestSuite[TestClient]
+    with algebra.client.JsonWebSocketsTestSuite[TestClient] {
 
   implicit val system: ActorSystem = ActorSystem()
   implicit val ec: ExecutionContext = system.dispatcher
@@ -115,6 +121,7 @@ class PekkoHttpClientEndpointsTest
   sumTypedRequestsTestSuite()
   webSocketsTestSuite()
   webSocketsWithHandshakeHeadersTestSuite()
+  jsonWebSocketsTestSuite()
 
   override def afterAll(): Unit = {
     TestKit.shutdownActorSystem(system)

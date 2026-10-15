@@ -55,6 +55,12 @@ trait EndpointsWithCustomErrors
     def withSecurityRequirements(securityRequirements: SecurityRequirement*): DocumentedEndpoint =
       copy(securityRequirements = securityRequirements)
 
+    /** Schemas used by this endpoint outside of its operation (e.g., in specification
+      * extensions). The schemas they reference are included in the components of the
+      * documentation.
+      */
+    def additionalSchemas: Seq[Schema] = Nil
+
     private lazy val correctPathSegments: List[Either[String, DocumentedParameter]] = {
       val prefix = "_arg"
       request.url.path
@@ -217,7 +223,9 @@ trait EndpointsWithCustomErrors
           mediaType.schema.toList ++ response.headers.values
             .map(_.schema)
       } yield schema
-      schema <- requestBodySchema ++ responseSchemas ++ operationParametersSchemas
+      schema <-
+        requestBodySchema ++ responseSchemas ++ operationParametersSchemas ++
+          documentedEndpoint.additionalSchemas
       recSchema <- captureReferencedSchemasRec(schema)
     } yield recSchema
 

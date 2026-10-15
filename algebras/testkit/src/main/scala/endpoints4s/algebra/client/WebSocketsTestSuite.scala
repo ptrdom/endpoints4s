@@ -1,7 +1,12 @@
 package endpoints4s.algebra.client
 
 import endpoints4s.Invalid
-import endpoints4s.algebra.{WebSocketsTestApi, WebSocketsWithHandshakeHeadersTestApi}
+import endpoints4s.algebra.{
+  JsonWebSocketsTestApi,
+  User,
+  WebSocketsTestApi,
+  WebSocketsWithHandshakeHeadersTestApi
+}
 
 import scala.concurrent.Future
 
@@ -157,6 +162,23 @@ trait WebSocketsWithHandshakeHeadersTestSuite[T <: WebSocketsWithHandshakeHeader
               result.handshake shouldEqual Some("b")
             } else succeed
           }
+      }
+    }
+  }
+}
+
+/** Client test suite for the [[endpoints4s.algebra.JsonWebSocketMessages]] algebra. */
+trait JsonWebSocketsTestSuite[T <: JsonWebSocketsTestApi] extends WebSocketsTestSuite[T] {
+
+  def jsonWebSocketsTestSuite() = {
+
+    "WebSockets with JSON messages" should {
+
+      "exchange JSON messages" in {
+        exchange(client.jsonWebSocket, (), Seq(User("Alice", 41), User("Bob", 9)), 2).map {
+          result =>
+            result.replies shouldEqual Seq(User("Alice", 42), User("Bob", 10))
+        }
       }
     }
   }

@@ -11,7 +11,9 @@ class EndpointsTestApi
     with JsonEntitiesFromSchemas
     with Assets
     with WebSocketsWithHandshakeHeaders
+    with JsonWebSocketMessages
     with algebra.WebSocketsWithHandshakeHeadersTestApi
+    with algebra.JsonWebSocketsFromSchemasTestApi
     with algebra.AssetsTestApi
     with algebra.EndpointsTestApi
     with algebra.BasicAuthenticationTestApi

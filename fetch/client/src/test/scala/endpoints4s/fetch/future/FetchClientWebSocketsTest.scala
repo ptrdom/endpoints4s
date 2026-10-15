@@ -1,8 +1,15 @@
 package endpoints4s.fetch.future
 
 import endpoints4s.algebra
-import endpoints4s.algebra.client.{WebSocketExchange, WebSocketsTestSuite}
-import endpoints4s.fetch.{EndpointsSettings, WebSocketConnection, WebSocketHandler, WebSockets}
+import endpoints4s.algebra.client.{JsonWebSocketsTestSuite, WebSocketExchange, WebSocketsTestSuite}
+import endpoints4s.fetch.{
+  EndpointsSettings,
+  JsonEntitiesFromSchemas,
+  JsonWebSocketMessages,
+  WebSocketConnection,
+  WebSocketHandler,
+  WebSockets
+}
 
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.{ExecutionContextExecutor, Future, Promise}
@@ -11,9 +18,14 @@ import scala.scalajs.concurrent.JSExecutionContext
 class WebSocketsTestClient(val settings: EndpointsSettings)
     extends Endpoints
     with WebSockets
+    with JsonEntitiesFromSchemas
+    with JsonWebSocketMessages
     with algebra.WebSocketsTestApi
+    with algebra.JsonWebSocketsFromSchemasTestApi
 
-class FetchClientWebSocketsTest extends WebSocketsTestSuite[WebSocketsTestClient] {
+class FetchClientWebSocketsTest
+    extends WebSocketsTestSuite[WebSocketsTestClient]
+    with JsonWebSocketsTestSuite[WebSocketsTestClient] {
 
   implicit override def executionContext: ExecutionContextExecutor = JSExecutionContext.queue
 
@@ -60,4 +72,5 @@ class FetchClientWebSocketsTest extends WebSocketsTestSuite[WebSocketsTestClient
     result.future
   }
   webSocketsTestSuite()
+  jsonWebSocketsTestSuite()
 }
