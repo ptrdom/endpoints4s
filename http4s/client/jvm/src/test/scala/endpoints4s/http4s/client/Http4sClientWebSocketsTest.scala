@@ -43,8 +43,7 @@ class Http4sClientWebSocketsTest
       messages: Seq[C],
       expectedReplies: Int
   ): Future[WebSocketExchange[B, S]] =
-    endpoint
-      .connect(a)
+    endpoint(a)
       .use { connection =>
         for {
           _ <- messages.toList.traverse_(connection.send)

@@ -22,7 +22,7 @@ import scodec.bits.ByteVector
   * Connecting to a WebSocket endpoint returns a `Resource` of [[WebSocketConnection]]:
   *
   * {{{
-  *   chat.connect("general").use { connection =>
+  *   chat("general").use { connection =>
   *     connection.send("Hello") >> connection.receive
   *   }
   * }}}
@@ -224,7 +224,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       *
       * @param a Information carried by the opening handshake request
       */
-    def connect(a: A): Resource[Effect, WebSocketConnection[B, C, S]] =
+    def apply(a: A): Resource[Effect, WebSocketConnection[B, C, S]] =
       webSocketClient
         .connectHighLevel(request.encode(a))
         .evalMap { connection =>
