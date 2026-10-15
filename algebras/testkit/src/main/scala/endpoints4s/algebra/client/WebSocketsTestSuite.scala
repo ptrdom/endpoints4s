@@ -42,6 +42,23 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
   /** Whether the client can tell which subprotocol was selected by the server */
   def exposesSelectedSubprotocol: Boolean = true
 
+  /** Whether the client can read the headers of the opening handshake response */
+  def exposesHandshakeResponseHeaders: Boolean = true
+
+  /** Whether the client decodes the rejections of the opening handshake (otherwise, it fails
+    * the connection)
+    */
+  def decodesHandshakeRejections: Boolean = false
+
+  /** Opens a connection to the WebSocket `endpoint`, and returns the rejection of the opening
+    * handshake, if any
+    */
+  def handshakeRejection[A, R, B, C, S](
+      endpoint: client.WebSocketEndpoint[A, Either[R, B], C, S],
+      a: A
+  ): Future[Option[R]] =
+    exchange(endpoint, a, Nil, 0).map(_.handshake.left.toOption)
+
   def webSocketsTestSuite() = {
 
     "WebSockets" should {
@@ -122,6 +139,27 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
         }
       }
 
+      "accept the opening handshake when the server does" in {
+        exchange(client.guardedWebSocket, "secret", Seq("foo"), 1).map { result =>
+          result.replies shouldEqual Seq("foo")
+          result.handshake shouldEqual Right(())
+        }
+      }
+
+      if (decodesHandshakeRejections) {
+        "decode the rejection of the opening handshake" in {
+          handshakeRejection(client.guardedWebSocket, "wrong").map { rejection =>
+            rejection shouldEqual Some("Invalid token")
+          }
+        }
+      } else {
+        "fail when the server rejects the opening handshake" in {
+          recoverToSucceededIf[Throwable] {
+            exchange(client.guardedWebSocket, "wrong", Seq("foo"), 1)
+          }
+        }
+      }
+
       "fail when the opening handshake fails" in {
         val missing = {
           import client._
@@ -151,6 +189,21 @@ trait WebSocketsWithHandshakeHeadersTestSuite[T <: WebSocketsWithHandshakeHeader
       "send the headers of the opening handshake" in {
         exchange(client.headersWebSocket, ("<", ">"), Seq("foo", "bar"), 2).map { result =>
           result.replies shouldEqual Seq("<foo>", "<bar>")
+        }
+      }
+
+      if (exposesHandshakeResponseHeaders) {
+        "decode the headers of the opening handshake response" in {
+          exchange(client.responseHeadersWebSocket, (), Seq("foo"), 1).map { result =>
+            result.handshake shouldEqual "session-1"
+            result.replies shouldEqual Seq("foo")
+          }
+        }
+      } else {
+        "fail when the headers of the opening handshake response can not be read" in {
+          recoverToSucceededIf[Throwable] {
+            exchange(client.responseHeadersWebSocket, (), Seq("foo"), 1)
+          }
         }
       }
 

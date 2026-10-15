@@ -5,7 +5,7 @@ import java.net.URI
 import endpoints4s.algebra.Documentation
 import endpoints4s.{Invalid, PartialInvariantFunctor, Tupler, Valid, Validated, algebra}
 import _root_.sttp.capabilities.{WebSockets => SttpWebSockets}
-import _root_.sttp.client3.{SttpBackend, asWebSocket, basicRequest}
+import _root_.sttp.client3.{Response => SResponse, SttpBackend, asWebSocket, basicRequest}
 import _root_.sttp.model.{HeaderNames, Headers, Uri => SUri}
 import _root_.sttp.monad.MonadError
 import _root_.sttp.monad.syntax._
@@ -163,7 +163,14 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
     * @note Some backends (e.g., the `HttpClient` backends) do not expose these headers.
     */
   trait WebSocketHandshakeResponse[A] {
+
+    /** Decodes the headers of the response of an accepted opening handshake */
     def decode(headers: Headers): Validated[A]
+
+    /** Decodes the response of a rejected opening handshake, if it is a rejection of this
+      * endpoint
+      */
+    def decodeRejection(response: SResponse[String]): Option[R[A]] = None
   }
 
   lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Valid(())
@@ -179,6 +186,24 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
           .zip(
             subprotocol.decode(headers.header(HeaderNames.SecWebSocketProtocol).filter(_.nonEmpty))
           )
+    }
+
+  def addWebSocketHandshakeResponseRejection[A, Rej](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[Rej]
+  ): WebSocketHandshakeResponse[Either[Rej, A]] =
+    new WebSocketHandshakeResponse[Either[Rej, A]] {
+      def decode(headers: Headers): Validated[Either[Rej, A]] =
+        response.decode(headers).map(Right(_))
+      override def decodeRejection(sttpResponse: SResponse[String]): Option[R[Either[Rej, A]]] = {
+        val monad = webSocketBackend.responseMonad
+        rejection
+          .decodeResponse(sttpResponse)
+          .map(monad.map(_)(Left(_): Either[Rej, A]))
+          .orElse(
+            response.decodeRejection(sttpResponse).map(monad.map(_)(Right(_): Either[Rej, A]))
+          )
+      }
     }
 
   /** An opened WebSocket connection
@@ -233,6 +258,9 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
     /** Closes the connection */
     def close(): R[Unit] = ws.close()
 
+    private[client] def withHandshake[B2](handshake: B2): WebSocketConnection[B2, C, S] =
+      new WebSocketConnection(handshake, ws, clientMessage, serverMessage)
+
     /** Whether the connection is open */
     def isOpen(): R[Boolean] = ws.isOpen()
   }
@@ -256,7 +284,16 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
       *         opening handshake failed (including when the selected subprotocol can not be
       *         decoded)
       */
-    def apply[T](a: A)(f: WebSocketConnection[B, C, S] => R[T]): R[T] = {
+    def apply[T](a: A)(f: WebSocketConnection[B, C, S] => R[T]): R[T] =
+      connect(a) { rejected =>
+        webSocketBackend.responseMonad.error[T](
+          new WebSocketHandshakeException(s"status ${rejected.code}: ${rejected.body}")
+        )
+      }(f)
+
+    private[client] def connect[T](a: A)(
+        onRejection: SResponse[String] => R[T]
+    )(f: WebSocketConnection[B, C, S] => R[T]): R[T] = {
       implicit val monad: MonadError[R] = webSocketBackend.responseMonad
       request
         .encode(a)
@@ -271,9 +308,54 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
         .flatMap { response =>
           response.body match {
             case Right(t)    => monad.unit(t)
-            case Left(error) => monad.error(new WebSocketHandshakeException(error))
+            case Left(error) => onRejection(response.copy(body = error))
           }
         }
+    }
+  }
+
+  object WebSocketEndpoint {
+
+    /** Extension methods for WebSocket endpoints whose opening handshake can be rejected
+      * (see [[addWebSocketHandshakeResponseRejection]])
+      */
+    implicit final class RejectableWebSocketEndpointOps[A, Rej, B, C, S](
+        endpoint: WebSocketEndpoint[A, Either[Rej, B], C, S]
+    ) {
+
+      /** Opens a connection to this WebSocket endpoint, unless the server rejects the opening
+        * handshake.
+        *
+        * @param a Information carried by the opening handshake request
+        * @param f Function that uses the connection. The connection is closed when the
+        *          effect returned by `f` completes.
+        * @return `Left(rejection)` if the server rejected the opening handshake with one of the
+        *         rejections of the endpoint, or `Right(t)`, where `t` is the result of `f`.
+        *         Fails with a [[WebSocketHandshakeException]] if the opening handshake failed
+        *         otherwise.
+        */
+      def withRejection[T](a: A)(f: WebSocketConnection[B, C, S] => R[T]): R[Either[Rej, T]] = {
+        implicit val monad: MonadError[R] = webSocketBackend.responseMonad
+        endpoint.connect[Either[Rej, T]](a) { rejected =>
+          endpoint.response.decodeRejection(rejected) match {
+            case Some(decoded) =>
+              decoded.flatMap {
+                case Left(rejection) => monad.unit(Left(rejection))
+                case Right(_) =>
+                  monad.error(new WebSocketHandshakeException(s"status ${rejected.code}"))
+              }
+            case None =>
+              monad.error(
+                new WebSocketHandshakeException(s"status ${rejected.code}: ${rejected.body}")
+              )
+          }
+        } { connection =>
+          connection.handshake match {
+            case Right(b)        => f(connection.withHandshake(b)).map(Right(_))
+            case Left(rejection) => monad.unit(Left(rejection))
+          }
+        }
+      }
     }
   }
 
@@ -306,6 +388,17 @@ trait WebSocketsWithHandshakeHeaders[R[_]]
         val (a, h) = tupler.unapply(out)
         headers(h, request.encode(a))
       }
+    }
+
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    new WebSocketHandshakeResponse[tupler.Out] {
+      def decode(httpHeaders: Headers): Validated[tupler.Out] =
+        response
+          .decode(httpHeaders)
+          .zip(headers(httpHeaders.headers.map(h => (h.name.toLowerCase, h.value)).toMap))
     }
 
 }

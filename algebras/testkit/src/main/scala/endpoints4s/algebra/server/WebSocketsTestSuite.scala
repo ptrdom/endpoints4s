@@ -31,12 +31,14 @@ import scala.concurrent.Future
   * @param replies     Messages received from the server (empty if the handshake failed)
   * @param closeCode   Status code of the closing handshake, if the server closed the
   *                    connection with an error status code
+  * @param headers     Headers of the opening handshake response (lower case names)
   */
 case class WebSocketExchange(
     status: Int,
     subprotocol: Option[String],
     replies: Seq[Message],
-    closeCode: Option[Int] = None
+    closeCode: Option[Int] = None,
+    headers: Map[String, String] = Map.empty
 )
 
 trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
@@ -48,6 +50,17 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
   def serveWebSocketEndpointWithHandshake[A, B, C, S](
       endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
       select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Serves the WebSocket `endpoint` with an implementation that rejects the opening handshake
+    * when `accept(a)` returns `Left(r)`, and otherwise accepts it with the value `b` returned
+    * in `Right(b)`, and replies to each message `c` sent by the client with `reply(a, c)`
+    * (with the server interpreter operation dedicated to endpoints that can be rejected).
+    */
+  def serveRejectableWebSocketEndpoint[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
       reply: (A, C) => S
   )(runTests: Int => Unit): Unit
 
@@ -108,12 +121,20 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
               response.status.intValue(),
               subprotocol,
               received.toArray(Array.empty[Message]).toList,
-              closeCode
+              closeCode,
+              response.headers.map(h => (h.lowercaseName(), h.value())).toMap
             )
           }
       case InvalidUpgradeResponse(response, _) =>
-        response.discardEntityBytes()
-        Future.successful(WebSocketExchange(response.status.intValue(), None, Nil))
+        // Pekko HTTP does not expose the body of the response
+        Future.successful(
+          WebSocketExchange(
+            response.status.intValue(),
+            None,
+            Nil,
+            headers = response.headers.map(h => (h.lowercaseName(), h.value())).toMap
+          )
+        )
     }
   }
 
@@ -269,6 +290,26 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       }
     }
 
+    "accept or reject the opening handshake" in {
+      serveRejectableWebSocketEndpoint[String, String, Unit, String, String](
+        serverApi.guardedWebSocket,
+        token => if (token == "secret") Right(()) else Left("Invalid token"),
+        (_, s) => s
+      ) { port =>
+        val accepted =
+          exchange(s"ws://localhost:$port/ws/guarded?token=secret", Seq(TextMessage("foo")), 1)
+        val rejected =
+          exchange(s"ws://localhost:$port/ws/guarded?token=wrong", Seq(TextMessage("foo")), 1)
+        whenReady(accepted.zip(rejected)) { case (accepted, rejected) =>
+          accepted.status shouldEqual StatusCodes.SwitchingProtocols.intValue
+          text(accepted.replies) shouldEqual Seq("foo")
+          rejected.status shouldEqual StatusCodes.Forbidden.intValue
+          rejected.headers.get("x-rejection-reason") shouldEqual Some("Invalid token")
+          ()
+        }
+      }
+    }
+
     "decode custom subprotocols" in {
       serveWebSocketEndpoint[String, String, String](
         serverApi.tokenWebSocket,
@@ -337,6 +378,22 @@ trait WebSocketsWithHandshakeHeadersTestSuite[T <: WebSocketsWithHandshakeHeader
         whenReady(result) { result =>
           result.subprotocol shouldEqual Some("b")
           text(result.replies) shouldEqual Seq("<foo>:b,a")
+          ()
+        }
+      }
+    }
+
+    "encode the headers of the opening handshake response" in {
+      serveWebSocketEndpointWithHandshake[Unit, String, String, String](
+        serverApi.responseHeadersWebSocket,
+        _ => "session-1",
+        (_, s) => s
+      ) { port =>
+        val result =
+          exchange(s"ws://localhost:$port/ws/response-headers", Seq(TextMessage("foo")), 1)
+        whenReady(result) { result =>
+          result.headers.get("x-session") shouldEqual Some("session-1")
+          text(result.replies) shouldEqual Seq("foo")
           ()
         }
       }

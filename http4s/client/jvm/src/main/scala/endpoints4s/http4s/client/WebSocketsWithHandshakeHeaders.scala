@@ -1,7 +1,7 @@
 package endpoints4s.http4s.client
 
-import endpoints4s.{Tupler, algebra}
-import org.http4s.Method
+import endpoints4s.{Tupler, Validated, algebra}
+import org.http4s.{Headers, Method}
 import org.http4s.client.websocket.WSRequest
 
 /** Interpreter for the [[algebra.WebSocketsWithHandshakeHeaders]] algebra in the
@@ -32,6 +32,19 @@ trait WebSocketsWithHandshakeHeaders
           )
         wsRequest.withHeaders(withHeaders.headers)
       }
+    }
+
+  /** The http4s WebSocket client does not expose the headers of the opening handshake
+    * response, so they are decoded from an empty list of headers: required headers make the
+    * connection fail, and optional headers are always decoded as `None`.
+    */
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    new WebSocketHandshakeResponse[tupler.Out] {
+      def decode(selected: Option[String]): Validated[tupler.Out] =
+        response.decode(selected).zip(headers(Headers.empty))
     }
 
 }

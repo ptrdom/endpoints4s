@@ -85,6 +85,11 @@ final case class WebSocketHandshakeRequestParts(
   * The connection is closed when the flow completes or fails. If a message sent by the server
   * can not be decoded, the stream of messages received by the flow fails.
   *
+  * Rejections of the opening handshake (see `addWebSocketHandshakeResponseRejection`) are
+  * decoded from the status code and the headers of the response that rejects the opening
+  * handshake. Pekko HTTP does not expose the body of that response, so its entity is decoded
+  * as empty.
+  *
   * @note Pekko HTTP fails the connection if the server selects a subprotocol that was not
   *       offered, or if the client offered subprotocols and the server selected none.
   * @group interpreters
@@ -195,9 +200,19 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       }
     }
 
-  /** Decodes values of type `A` from a successful opening handshake response */
+  /** Decodes values of type `A` from the opening handshake response */
   trait WebSocketHandshakeResponse[A] {
+
+    /** Decodes the response of an accepted opening handshake */
     def decode(upgrade: ValidUpgrade): Validated[A]
+
+    /** Decodes the response of a rejected opening handshake, if it is a rejection of this
+      * endpoint
+      */
+    def decodeRejection(
+        status: StatusCode,
+        headers: scala.collection.immutable.Seq[HttpHeader]
+    ): Option[ResponseEntity[A]] = None
   }
 
   lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Valid(())
@@ -209,6 +224,26 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     new WebSocketHandshakeResponse[tupler.Out] {
       def decode(upgrade: ValidUpgrade): Validated[tupler.Out] =
         response.decode(upgrade).zip(subprotocol.decode(upgrade.chosenSubprotocol))
+    }
+
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    new WebSocketHandshakeResponse[Either[R, A]] {
+      def decode(upgrade: ValidUpgrade): Validated[Either[R, A]] =
+        response.decode(upgrade).map(Right(_))
+      override def decodeRejection(
+          status: StatusCode,
+          headers: scala.collection.immutable.Seq[HttpHeader]
+      ): Option[ResponseEntity[Either[R, A]]] =
+        rejection(status, headers)
+          .map(mapResponseEntity(_)(Left(_): Either[R, A]))
+          .orElse(
+            response
+              .decodeRejection(status, headers)
+              .map(mapResponseEntity(_)(Right(_): Either[R, A]))
+          )
     }
 
   /** @param request  Encodes the opening handshake request
@@ -254,12 +289,16 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
               Future.failed(exception)
           }
         case invalid: InvalidUpgradeResponse =>
-          invalid.response.discardEntityBytes()
-          Future.failed(
-            new WebSocketHandshakeException(
-              s"status ${invalid.response.status}: ${invalid.cause}"
-            )
-          )
+          val httpResponse = invalid.response
+          response.decodeRejection(httpResponse.status, httpResponse.headers) match {
+            case Some(rejection) =>
+              rejection(httpResponse.entity).flatMap(futureFromEither)
+            case None =>
+              httpResponse.discardEntityBytes()
+              Future.failed(
+                new WebSocketHandshakeException(s"status ${httpResponse.status}: ${invalid.cause}")
+              )
+          }
       }
       (handshake, m)
     }
@@ -319,6 +358,15 @@ trait WebSocketsWithHandshakeHeaders
         val parts = request.encode(a)
         parts.copy(headers = headers(h, parts.headers))
       }
+    }
+
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    new WebSocketHandshakeResponse[tupler.Out] {
+      def decode(upgrade: ValidUpgrade): Validated[tupler.Out] =
+        response.decode(upgrade).zip(headers(upgrade.response.headers))
     }
 
 }

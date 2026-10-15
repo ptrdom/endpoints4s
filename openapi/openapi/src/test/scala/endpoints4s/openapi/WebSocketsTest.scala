@@ -21,7 +21,9 @@ class WebSocketsTest extends AnyWordSpec {
             binaryEchoWebSocket,
             subprotocolWebSocket,
             headersWebSocket,
-            jsonWebSocket
+            jsonWebSocket,
+            guardedWebSocket,
+            responseHeadersWebSocket
           )
         )
       )
@@ -90,6 +92,20 @@ class WebSocketsTest extends AnyWordSpec {
       )
       assert(
         WebSocketsDocs.documentation("components")("schemas").obj.keySet.contains("WebSocketUser")
+      )
+    }
+
+    "document the rejections of the opening handshake" in {
+      val responses = operation("/ws/guarded")("responses")
+      assert(responses.obj.keySet.contains("101"))
+      assert(responses.obj.keySet.contains("403"))
+      assert(responses("403")("headers").obj.keySet == Set("X-Rejection-Reason"))
+    }
+
+    "document the headers of the opening handshake response" in {
+      assert(
+        operation("/ws/response-headers")("responses")("101")("headers").obj.keySet ==
+          Set("X-Session")
       )
     }
 

@@ -569,6 +569,18 @@ object StubServer extends App {
             )
           case _ => badRequest
         }
+      case "ws" :: "guarded" :: Nil =>
+        if (r.uri.query().get("token").contains("secret"))
+          upgrade.handleMessages(replyingWith(identity))
+        else
+          HttpResponse(
+            StatusCodes.Forbidden,
+            List(RawHeader("X-Rejection-Reason", "Invalid token"))
+          )
+      case "ws" :: "response-headers" :: Nil =>
+        upgrade
+          .handleMessages(replyingWith(identity))
+          .addHeader(RawHeader("X-Session", "session-1"))
       case "ws" :: "json" :: Nil =>
         // Replies with the same user, one year older
         val age = "\"age\"\\s*:\\s*(\\d+)".r

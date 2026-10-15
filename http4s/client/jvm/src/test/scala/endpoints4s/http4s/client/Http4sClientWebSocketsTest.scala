@@ -45,6 +45,9 @@ class Http4sClientWebSocketsTest
   def call[Req, Resp](endpoint: client.Endpoint[Req, Resp], args: Req): Future[Resp] =
     endpoint.sendAndConsume(args).unsafeToFuture()
 
+  // The http4s WebSocket client does not expose the headers of the opening handshake response
+  override def exposesHandshakeResponseHeaders: Boolean = false
+
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
       a: A,

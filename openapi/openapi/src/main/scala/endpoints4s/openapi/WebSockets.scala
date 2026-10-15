@@ -112,14 +112,14 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
   /** A [[DocumentedEndpoint]] whose operation contains the `x-websocket` extension */
   class DocumentedWebSocketEndpoint(
       handshakeRequest: DocumentedRequest,
-      handshakeResponse: DocumentedResponse,
+      handshakeResponses: List[DocumentedResponse],
       handshakeSecurityRequirements: Seq[SecurityRequirement],
       endpointDocs: EndpointDocs,
       val clientMessage: DocumentedWebSocketMessage,
       val serverMessage: DocumentedWebSocketMessage
   ) extends DocumentedEndpoint(
         handshakeRequest,
-        List(handshakeResponse),
+        handshakeResponses,
         handshakeSecurityRequirements,
         endpointDocs
       ) {
@@ -129,7 +129,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     ): DocumentedEndpoint =
       new DocumentedWebSocketEndpoint(
         request,
-        handshakeResponse,
+        handshakeResponses,
         securityRequirements,
         docs,
         clientMessage,
@@ -190,8 +190,13 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       )
     )
 
-  /** @param headers The headers of the `101` response of the opening handshake */
-  case class DocumentedWebSocketHandshakeResponse(headers: DocumentedHeaders)
+  /** @param headers    The headers of the `101` response, which accepts the opening handshake
+    * @param rejections The responses that reject the opening handshake
+    */
+  case class DocumentedWebSocketHandshakeResponse(
+      headers: DocumentedHeaders,
+      rejections: List[DocumentedResponse] = Nil
+  )
 
   type WebSocketHandshakeResponse[A] = DocumentedWebSocketHandshakeResponse
 
@@ -202,9 +207,13 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       response: WebSocketHandshakeResponse[A],
       subprotocol: WebSocketSelectedSubprotocol[P]
   )(implicit tupler: Tupler[A, P]): WebSocketHandshakeResponse[tupler.Out] =
-    DocumentedWebSocketHandshakeResponse(
-      DocumentedHeaders(response.headers.value ++ subprotocol.headers.value)
-    )
+    response.copy(headers = DocumentedHeaders(response.headers.value ++ subprotocol.headers.value))
+
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    response.copy(rejections = response.rejections ++ rejection)
 
   def webSocketEndpoint[A, B, C, S](
       request: WebSocketHandshakeRequest[A],
@@ -215,7 +224,8 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
   ): WebSocketEndpoint[A, B, C, S] =
     new DocumentedWebSocketEndpoint(
       request.request,
-      DocumentedResponse(101, "Switching Protocols", response.headers, Map.empty),
+      DocumentedResponse(101, "Switching Protocols", response.headers, Map.empty) ::
+        response.rejections,
       Nil,
       docs,
       clientMessage,
@@ -238,6 +248,12 @@ trait WebSocketsWithHandshakeHeaders
       headers: RequestHeaders[H]
   )(implicit tupler: Tupler[A, H]): WebSocketHandshakeRequest[tupler.Out] =
     addHandshakeRequestHeaders(request, headers)
+
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    response.copy(headers = DocumentedHeaders(response.headers.value ++ headers.value))
 
 }
 

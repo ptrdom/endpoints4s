@@ -207,7 +207,37 @@ trait WebSockets extends EndpointsWithCustomErrors {
         tupler: Tupler[A, P]
     ): WebSocketHandshakeResponse[tupler.Out] =
       addWebSocketHandshakeResponseSubprotocol(response, subprotocol)
+
+    /** Let the server reject the opening handshake with the given `rejection` response
+      * (see [[addWebSocketHandshakeResponseRejection]])
+      */
+    def orRejection[R](rejection: Response[R]): WebSocketHandshakeResponse[Either[R, A]] =
+      addWebSocketHandshakeResponseRejection(response, rejection)
   }
+
+  /** Let the server reject the opening handshake with the given `rejection` response,
+    * instead of accepting it with the given `response`.
+    *
+    * The information carried by the opening handshake response becomes `Either[R, A]`: the
+    * server rejects the opening handshake with `Left(r)`, and accepts it with `Right(a)`.
+    *
+    * {{{
+    *   webSocketHandshakeResponse.orRejection(response(Forbidden, textResponse))
+    * }}}
+    *
+    * Clients that can read the response of a rejected opening handshake decode `Left(r)`.
+    * Other clients, including web browsers (which do not expose that response), fail the
+    * connection instead.
+    *
+    * @note Apply this operation last: the information added to the opening handshake response
+    *       afterwards (e.g., a selected subprotocol) is not carried by rejections, so clients
+    *       can not decode them.
+    * @group operations
+    */
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]]
 
   /** Information carried by a WebSocket endpoint.
     *
@@ -251,10 +281,11 @@ trait WebSockets extends EndpointsWithCustomErrors {
 
 }
 
-/** Enriches the [[WebSockets]] algebra with opening handshake requests that carry headers.
+/** Enriches the [[WebSockets]] algebra with opening handshakes that carry headers.
   *
-  * Web browsers do not let scripts set handshake request headers, so this algebra is
-  * only implemented by interpreters that can set them (servers, and non-browser clients).
+  * Web browsers do not let scripts set handshake request headers, nor read handshake response
+  * headers, so this algebra is only implemented by interpreters that can (servers, and
+  * non-browser clients).
   * Endpoint definitions that should also be usable from web browsers must extend
   * [[WebSockets]] only.
   *
@@ -297,6 +328,33 @@ trait WebSocketsWithHandshakeHeaders extends WebSockets {
         tupler: Tupler[A, H]
     ): WebSocketHandshakeRequest[tupler.Out] =
       addWebSocketHandshakeRequestHeaders(request, headers)
+  }
+
+  /** Add the given `headers` to the opening handshake `response` (the response that accepts
+    * the opening handshake).
+    *
+    * Some clients can not read these headers (see each interpreter for the details).
+    *
+    * @group operations
+    */
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out]
+
+  /** Extension methods for [[WebSocketHandshakeResponse]].
+    *
+    * @group operations
+    */
+  implicit final class WebSocketHandshakeResponseHeadersSyntax[A](
+      response: WebSocketHandshakeResponse[A]
+  ) {
+
+    /** Add response headers */
+    def addHeaders[H](headers: ResponseHeaders[H])(implicit
+        tupler: Tupler[A, H]
+    ): WebSocketHandshakeResponse[tupler.Out] =
+      addWebSocketHandshakeResponseHeaders(response, headers)
   }
 
 }

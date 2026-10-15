@@ -78,6 +78,30 @@ Keep in mind the following constraints, which are not enforced by the algebra:
 - some clients (including the Pekko HTTP client) fail the connection when they offered
   subprotocols and the server selected none.
 
+### Rejecting the opening handshake
+
+Servers can reject the opening handshake (e.g., when the client is not authorized) with a
+response described by the regular `Response` vocabulary. `orRejection` turns the information
+carried by the opening handshake response into an `Either`, whose `Left` side is the
+rejection:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #rejection }
+
+Server interpreters implement such endpoints with `implementedWithRejection`, which returns
+either `Left(rejection)` or `Right((information, handler))`. The OpenAPI interpreter documents
+the rejection responses along with the `101` response.
+
+Clients that can read the response of a rejected opening handshake decode the rejection:
+
+| Client | Rejections |
+|---|---|
+| Pekko HTTP client | decoded from the status code and headers (Pekko HTTP does not expose the body of the response, so it is decoded as empty) |
+| sttp client | decoded with `withRejection`, which returns `Left(rejection)` (`apply` fails instead) |
+| http4s client | the connection fails |
+| Scala.js web (Fetch) client | `onError` is called (web browsers do not expose the response) |
+
+Apply `orRejection` last: the information added to the opening handshake response afterwards
+is not carried by rejections, so clients can not decode them.
 ## `WebSocketsWithHandshakeHeaders`
 
 @coordinates[algebra]
@@ -95,6 +119,10 @@ handshake requests:
 
 @@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #websocket-endpoint-with-headers }
 
+It also adds the operation `addHeaders` to opening handshake responses, to describe headers of
+the response that accepts the opening handshake. Not all clients can read them: the sttp
+client (with backends based on `java.net.http.HttpClient`) and the http4s client fail the
+connection when such a header is required.
 Browser-based client interpreters do not implement this algebra, so endpoint
 definitions that use it can not be interpreted by them: you get a compilation error
 instead of a runtime failure. If some of your WebSocket endpoints should be usable from web

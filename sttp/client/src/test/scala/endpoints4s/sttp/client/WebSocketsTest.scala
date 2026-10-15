@@ -40,6 +40,15 @@ class WebSocketsTestHttpClient
 
   // The HttpClient backend does not expose the headers of the opening handshake response
   override def exposesSelectedSubprotocol: Boolean = false
+  override def exposesHandshakeResponseHeaders: Boolean = false
+
+  override def decodesHandshakeRejections: Boolean = true
+
+  override def handshakeRejection[A, R, B, C, S](
+      endpoint: client.WebSocketEndpoint[A, Either[R, B], C, S],
+      a: A
+  ): Future[Option[R]] =
+    endpoint.withRejection(a)(_.close()).map(_.left.toOption)
 
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],

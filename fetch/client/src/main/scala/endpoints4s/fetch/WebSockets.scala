@@ -198,6 +198,15 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         response.decode(selected).zip(subprotocol.decode(selected))
     }
 
+  /** Rejections of the opening handshake can not be decoded: web browsers do not expose the
+    * response of a rejected opening handshake, so the connection fails instead.
+    */
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    selected => response.decode(selected).map(Right(_))
+
   /** @param request  Encodes the opening handshake request
     * @param response Decodes the opening handshake response
     */

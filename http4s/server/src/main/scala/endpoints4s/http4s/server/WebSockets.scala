@@ -233,23 +233,42 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       .flatMap(_.toList)
       .flatMap(_.value.split(',').map(_.trim).filter(_.nonEmpty))
 
-  /** Encodes values of type `A` into the headers of the opening handshake response */
+  /** Encodes values of type `A` into the opening handshake response: either a response that
+    * rejects the opening handshake, or the headers of the response that accepts it
+    */
   trait WebSocketHandshakeResponse[A] {
-    def headers(a: A): Headers
+    def encode(a: A): Either[Http4sResponse, Headers]
   }
 
-  lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Headers.empty
+  lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Right(Headers.empty)
 
   def addWebSocketHandshakeResponseSubprotocol[A, P](
       response: WebSocketHandshakeResponse[A],
       subprotocol: WebSocketSelectedSubprotocol[P]
   )(implicit tupler: Tupler[A, P]): WebSocketHandshakeResponse[tupler.Out] =
     new WebSocketHandshakeResponse[tupler.Out] {
-      def headers(out: tupler.Out): Headers = {
+      def encode(out: tupler.Out): Either[Http4sResponse, Headers] = {
         val (a, p) = tupler.unapply(out)
-        response.headers(a) ++
-          Headers(subprotocol.encode(p).map(Header.Raw(ci"Sec-WebSocket-Protocol", _)).toList)
+        response
+          .encode(a)
+          .map(
+            _ ++ Headers(
+              subprotocol.encode(p).map(Header.Raw(ci"Sec-WebSocket-Protocol", _)).toList
+            )
+          )
       }
+    }
+
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    new WebSocketHandshakeResponse[Either[R, A]] {
+      def encode(rejectionOrA: Either[R, A]): Either[Http4sResponse, Headers] =
+        rejectionOrA match {
+          case Left(r)  => Left(rejection(r))
+          case Right(a) => response.encode(a)
+        }
     }
 
   /** @param request  Opening handshake request
@@ -337,7 +356,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         .catchNonFatal(implementation(a))
         .flatten
         .flatMap { case (b, pipe) =>
-          webSocketBuilder.withHeaders(response.headers(b)).build(framesPipe(pipe))
+          response.encode(b) match {
+            case Left(rejection) => rejection.pure[Effect]
+            case Right(headers)  => webSocketBuilder.withHeaders(headers).build(framesPipe(pipe))
+          }
 
         }
         .recoverWith { case NonFatal(t) => handleServerError(http4sRequest, t) }
@@ -395,6 +417,49 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       }
     }.collect { case (_, Some(message)) => message }
 
+  object WebSocketEndpoint {
+
+    /** Extension methods for WebSocket endpoints whose opening handshake can be rejected
+      * (see [[addWebSocketHandshakeResponseRejection]])
+      */
+    implicit final class RejectableWebSocketEndpointOps[A, R, B, C, S](
+        endpoint: WebSocketEndpoint[A, Either[R, B], C, S]
+    ) {
+
+      /** @return A function that builds a route for this endpoint, given the
+        *         `WebSocketBuilder2` provided by the server backend
+        * @param implementation Function that, given the `A` value carried by the opening
+        *                       handshake request, either rejects the opening handshake with
+        *                       `Left(r)`, or accepts it with `Right((b, pipe))`, where `b` is
+        *                       the information carried by the opening handshake response, and
+        *                       `pipe` handles the WebSocket connection.
+        */
+      def implementedWithRejection(
+          implementation: A => Either[R, (B, Pipe[Effect, C, S])]
+      ): WebSocketRoute =
+        implementedWithRejectionEffect(implementation(_).pure[Effect])
+
+      /** @return A function that builds a route for this endpoint, given the
+        *         `WebSocketBuilder2` provided by the server backend
+        * @param implementation Effectful version of the implementation taken by
+        *                       [[implementedWithRejection]]. If the effect fails, the opening
+        *                       handshake is rejected with a server error.
+        */
+      def implementedWithRejectionEffect(
+          implementation: A => Effect[Either[R, (B, Pipe[Effect, C, S])]]
+      ): WebSocketRoute =
+        endpoint.implementedWithHandshakeEffect { a =>
+          implementation(a).map {
+            case Left(r) =>
+              // Never used, since the opening handshake is rejected
+              val rejected: Pipe[Effect, C, S] = _ => Stream.empty
+              (Left(r), rejected): (Either[R, B], Pipe[Effect, C, S])
+            case Right((b, pipe)) => (Right(b), pipe)
+          }
+        }
+    }
+  }
+
   def webSocketEndpoint[A, B, C, S](
       request: WebSocketHandshakeRequest[A],
       response: WebSocketHandshakeResponse[B],
@@ -420,6 +485,17 @@ trait WebSocketsWithHandshakeHeaders
       headers: RequestHeaders[H]
   )(implicit tupler: Tupler[A, H]): WebSocketHandshakeRequest[tupler.Out] =
     new WebSocketHandshakeRequest(addRequestHeaders(request.request, headers)(tupler))
+
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    new WebSocketHandshakeResponse[tupler.Out] {
+      def encode(out: tupler.Out): Either[Http4sResponse, Headers] = {
+        val (a, h) = tupler.unapply(out)
+        response.encode(a).map(_ ++ headers(h))
+      }
+    }
 
 }
 

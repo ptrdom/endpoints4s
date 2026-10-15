@@ -7,7 +7,8 @@ import org.apache.pekko.http.scaladsl.model.headers.RawHeader
 import org.apache.pekko.http.scaladsl.model.ws.{BinaryMessage, Message, TextMessage}
 import org.apache.pekko.http.scaladsl.server.{Directives, Route}
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{Flow, Sink}
+import org.apache.pekko.NotUsed
+import org.apache.pekko.stream.scaladsl.{Flow, Sink, Source}
 import org.apache.pekko.util.ByteString
 
 import scala.annotation.implicitNotFound
@@ -197,25 +198,45 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       .filter(_.lowercaseName() == "sec-websocket-protocol")
       .flatMap(_.value().split(',').map(_.trim).filter(_.nonEmpty))
 
-  /** Encodes values of type `A` into the headers of the opening handshake response */
+  /** Encodes values of type `A` into the opening handshake response: either a route that
+    * rejects the opening handshake, or the headers of the response that accepts it
+    */
   trait WebSocketHandshakeResponse[A] {
-    def headers(a: A): List[HttpHeader]
+    def encode(a: A): Either[Route, List[HttpHeader]]
   }
 
-  lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Nil
+  lazy val webSocketHandshakeResponse: WebSocketHandshakeResponse[Unit] = _ => Right(Nil)
 
   def addWebSocketHandshakeResponseSubprotocol[A, P](
       response: WebSocketHandshakeResponse[A],
       subprotocol: WebSocketSelectedSubprotocol[P]
   )(implicit tupler: Tupler[A, P]): WebSocketHandshakeResponse[tupler.Out] =
     new WebSocketHandshakeResponse[tupler.Out] {
-      def headers(out: tupler.Out): List[HttpHeader] = {
+      def encode(out: tupler.Out): Either[Route, List[HttpHeader]] = {
         val (a, p) = tupler.unapply(out)
         // Pekko HTTP rejects selected subprotocols that were not offered in the first
         // `Sec-WebSocket-Protocol` header, so the header is added explicitly
-        response.headers(a) ++ subprotocol.encode(p).map(RawHeader("Sec-WebSocket-Protocol", _))
+        response
+          .encode(a)
+          .map(_ ++ subprotocol.encode(p).map(RawHeader("Sec-WebSocket-Protocol", _)))
       }
     }
+
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    new WebSocketHandshakeResponse[Either[R, A]] {
+      def encode(rejectionOrA: Either[R, A]): Either[Route, List[HttpHeader]] =
+        rejectionOrA match {
+          case Left(r)  => Left(rejection(r))
+          case Right(a) => response.encode(a)
+        }
+    }
+
+  // Never materialized, since the opening handshake is rejected
+  private lazy val rejectedHandshakeFlow: Flow[Any, Nothing, NotUsed] =
+    Flow.fromSinkAndSource(Sink.ignore, Source.empty)
 
   /** @param request  Opening handshake request
     * @param response Opening handshake response
@@ -275,11 +296,13 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
             Directives.extractMaterializer { implicit materializer =>
               Directives.onComplete(implementation(a)) {
                 case Success((b, flow)) =>
-                  Directives.complete(
-                    upgrade
-                      .handleMessages(messagesFlow(flow))
-                      .mapHeaders(_ ++ response.headers(b))
-                  )
+                  response.encode(b) match {
+                    case Left(rejection) => rejection
+                    case Right(headers) =>
+                      Directives.complete(
+                        upgrade.handleMessages(messagesFlow(flow)).mapHeaders(_ ++ headers)
+                      )
+                  }
                 case Failure(exn) => throw exn
               }
             }
@@ -326,6 +349,44 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       def reportFailure(cause: Throwable): Unit = ()
     }
 
+  object WebSocketEndpoint {
+
+    /** Extension methods for WebSocket endpoints whose opening handshake can be rejected
+      * (see [[addWebSocketHandshakeResponseRejection]])
+      */
+    implicit final class RejectableWebSocketEndpointOps[A, R, B, C, S](
+        endpoint: WebSocketEndpoint[A, Either[R, B], C, S]
+    ) {
+
+      /** @return A Pekko HTTP `Route` for this endpoint
+        * @param implementation Function that, given the `A` value carried by the opening
+        *                       handshake request, either rejects the opening handshake with
+        *                       `Left(r)`, or accepts it with `Right((b, flow))`, where `b` is
+        *                       the information carried by the opening handshake response, and
+        *                       `flow` handles the WebSocket connection.
+        */
+      def implementedWithRejection(
+          implementation: A => Either[R, (B, Flow[C, S, Any])]
+      ): Route =
+        implementedWithRejectionAsync(a => Future.successful(implementation(a)))
+
+      /** @return A Pekko HTTP `Route` for this endpoint
+        * @param implementation Asynchronous version of the implementation taken by
+        *                       [[implementedWithRejection]]. If the `Future` fails, the opening
+        *                       handshake is rejected with a server error.
+        */
+      def implementedWithRejectionAsync(
+          implementation: A => Future[Either[R, (B, Flow[C, S, Any])]]
+      ): Route =
+        endpoint.implementedWithHandshakeAsync { a =>
+          implementation(a).map {
+            case Left(r)          => (Left(r), rejectedHandshakeFlow): (Either[R, B], Flow[C, S, Any])
+            case Right((b, flow)) => (Right(b), flow)
+          }(sameThread)
+        }
+    }
+  }
+
   def webSocketEndpoint[A, B, C, S](
       request: WebSocketHandshakeRequest[A],
       response: WebSocketHandshakeResponse[B],
@@ -351,6 +412,17 @@ trait WebSocketsWithHandshakeHeaders
       headers: RequestHeaders[H]
   )(implicit tupler: Tupler[A, H]): WebSocketHandshakeRequest[tupler.Out] =
     new WebSocketHandshakeRequest(addRequestHeaders(request.request, headers)(tupler))
+
+  def addWebSocketHandshakeResponseHeaders[A, H](
+      response: WebSocketHandshakeResponse[A],
+      headers: ResponseHeaders[H]
+  )(implicit tupler: Tupler[A, H]): WebSocketHandshakeResponse[tupler.Out] =
+    new WebSocketHandshakeResponse[tupler.Out] {
+      def encode(out: tupler.Out): Either[Route, List[HttpHeader]] = {
+        val (a, h) = tupler.unapply(out)
+        response.encode(a).map(_ ++ headers(h))
+      }
+    }
 
 }
 

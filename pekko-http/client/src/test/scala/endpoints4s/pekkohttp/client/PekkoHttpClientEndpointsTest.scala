@@ -94,6 +94,8 @@ class PekkoHttpClientEndpointsTest
   ): Future[B] =
     endpoint(Source.fromIterator(() => req.iterator))
 
+  override def decodesHandshakeRejections: Boolean = true
+
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
       a: A,

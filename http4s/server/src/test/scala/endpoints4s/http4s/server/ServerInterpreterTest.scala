@@ -99,6 +99,19 @@ class ServerInterpreterTest
       HttpRoutes.of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route)).orNotFound
     )(runTests)
   }
+  def serveRejectableWebSocketEndpoint[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit = {
+    val route = endpoint.implementedWithRejection { a =>
+      val pipe: fs2.Pipe[IO, C, S] = _.map(reply(a, _))
+      accept(a).map(b => (b, pipe))
+    }
+    serveHttpWebSocketApp(webSocketBuilder =>
+      HttpRoutes.of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route)).orNotFound
+    )(runTests)
+  }
 
   private def serveHttpWebSocketApp(
       httpWebSocketApp: WebSocketBuilder2[IO] => HttpApp[IO]

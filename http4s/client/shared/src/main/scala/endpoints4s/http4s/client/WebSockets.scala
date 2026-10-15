@@ -169,6 +169,15 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         response.decode(selected).zip(subprotocol.decode(selected))
     }
 
+  /** Rejections of the opening handshake can not be decoded: the http4s WebSocket client does
+    * not expose the response of a rejected opening handshake, so the connection fails instead.
+    */
+  def addWebSocketHandshakeResponseRejection[A, R](
+      response: WebSocketHandshakeResponse[A],
+      rejection: Response[R]
+  ): WebSocketHandshakeResponse[Either[R, A]] =
+    selected => response.decode(selected).map(Right(_))
+
   /** An opened WebSocket connection
     *
     * @param handshake Information carried by the opening handshake response

@@ -14,7 +14,10 @@ import scala.util.Try
   *  - `incrementWebSocket` replies to each message `n` with `n + 1`,
   *  - `subprotocolWebSocket` selects the last subprotocol offered by the client, and replies
   *    to each message with the offered subprotocols separated by commas,
-  *  - `tokenWebSocket` replies to each message `m` with `s"$token:$m"`.
+  *  - `tokenWebSocket` replies to each message `m` with `s"$token:$m"`,
+  *  - `guardedWebSocket` rejects the opening handshake with a `Forbidden` response with the
+  *    header `X-Rejection-Reason: Invalid token` unless the token is `secret`, and replies to
+  *    each message with the same message.
   */
 trait WebSocketsTestApi extends algebra.Endpoints with algebra.WebSockets {
 
@@ -89,12 +92,23 @@ trait WebSocketsTestApi extends algebra.Endpoints with algebra.WebSockets {
       textWebSocketMessage
     )
 
+  val guardedWebSocket: WebSocketEndpoint[String, Either[String, Unit], String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "guarded" /? qs[String]("token")),
+      webSocketHandshakeResponse.orRejection(
+        response(Forbidden, emptyResponse, headers = responseHeader("X-Rejection-Reason"))
+      ),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
 }
 
 /** WebSocket endpoints whose opening handshake carries headers.
   *
   *  - `headersWebSocket` replies to each message `m` with `s"$prefix$m$suffix"`, where
   *    `prefix` is taken from the URL and `suffix` from the `X-Suffix` handshake header,
+  *  - `responseHeadersWebSocket` sends the header `X-Session: session-1` in the opening
+  *    handshake response, and replies to each message with the same message,
   *  - `headersAndSubprotocolsWebSocket` selects the first subprotocol offered by the client,
   *    and replies to each message `m` with `s"$prefix$m$suffix:${offered.mkString(",")}"`.
   */
@@ -124,4 +138,11 @@ trait WebSocketsWithHandshakeHeadersTestApi
       textWebSocketMessage
     )
 
+  val responseHeadersWebSocket: WebSocketEndpoint[Unit, String, String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "response-headers"),
+      webSocketHandshakeResponse.addHeaders(responseHeader("X-Session")),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
 }

@@ -97,6 +97,14 @@ class ServerInterpreterTest
       endpoint.implementedWithHandshake(a => (select(a), Flow[C].map(reply(a, _))))
     )(runTests)
 
+  def serveRejectableWebSocketEndpoint[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      endpoint.implementedWithRejection(a => accept(a).map(b => (b, Flow[C].map(reply(a, _)))))
+    )(runTests)
   def decodeUrl[A](url: serverApi.Url[A])(rawValue: String): DecodedUrl[A] = {
     import java.io._
 

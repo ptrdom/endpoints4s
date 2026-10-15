@@ -70,6 +70,17 @@ trait WebSocketsDocs extends Endpoints with WebSockets {
     )
   //#subprotocols-custom-data
 
+  //#rejection
+  // The server rejects the opening handshake with a `Forbidden` response, unless the token
+  // passed in the query string is valid
+  val guardedChat: WebSocketEndpoint[String, Either[String, Unit], String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "guarded-chat" /? qs[String]("token")),
+      webSocketHandshakeResponse.orRejection(response(Forbidden, textResponse)),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
+  //#rejection
   //#message-xmap
   val numbers: WebSocketMessage[Int] =
     textWebSocketMessage.xmapPartial(s =>
