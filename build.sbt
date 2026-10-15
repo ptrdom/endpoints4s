@@ -24,7 +24,7 @@ ThisBuild / ivyLoggingLevel := UpdateLogging.Quiet
 
 Global / onChangedBuildSource := ReloadOnSourceChanges
 
-Global / excludeLintKeys += coverageEnabled
+Global / excludeLintKeys ++= Set(coverageEnabled, coverageScalacPluginVersion)
 
 ThisBuild / scmInfo := Some(
   ScmInfo(
