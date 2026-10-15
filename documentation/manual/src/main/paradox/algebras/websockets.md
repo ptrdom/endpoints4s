@@ -100,6 +100,9 @@ Clients that can read the response of a rejected opening handshake decode the re
 | http4s client | the connection fails |
 | Scala.js web (Fetch) client | `onError` is called (web browsers do not expose the response) |
 
+Since the Pekko HTTP client can not read the body of the rejection, prefer carrying the
+information of a rejection in its status code and headers, as in the example above.
+
 Apply `orRejection` last: the information added to the opening handshake response afterwards
 is not carried by rejections, so clients can not decode them.
 ## `WebSocketsWithHandshakeHeaders`

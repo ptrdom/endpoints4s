@@ -222,12 +222,16 @@ trait WebSockets extends EndpointsWithCustomErrors {
     * server rejects the opening handshake with `Left(r)`, and accepts it with `Right(a)`.
     *
     * {{{
-    *   webSocketHandshakeResponse.orRejection(response(Forbidden, textResponse))
+    *   webSocketHandshakeResponse.orRejection(
+    *     response(Forbidden, emptyResponse, headers = responseHeader("X-Rejection-Reason"))
+    *   )
     * }}}
     *
     * Clients that can read the response of a rejected opening handshake decode `Left(r)`.
     * Other clients, including web browsers (which do not expose that response), fail the
-    * connection instead.
+    * connection instead. Some clients can only read the status code and the headers of that
+    * response (see each interpreter for the details), so prefer carrying the information of
+    * the rejection in them rather than in the body.
     *
     * @note Apply this operation last: the information added to the opening handshake response
     *       afterwards (e.g., a selected subprotocol) is not carried by rejections, so clients

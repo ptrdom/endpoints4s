@@ -72,11 +72,14 @@ trait WebSocketsDocs extends Endpoints with WebSockets {
 
   //#rejection
   // The server rejects the opening handshake with a `Forbidden` response, unless the token
-  // passed in the query string is valid
+  // passed in the query string is valid. The reason of the rejection is carried by a header
+  // rather than by the body, so that all the clients that decode rejections can read it
   val guardedChat: WebSocketEndpoint[String, Either[String, Unit], String, String] =
     webSocketEndpoint(
       webSocketHandshakeRequest(path / "guarded-chat" /? qs[String]("token")),
-      webSocketHandshakeResponse.orRejection(response(Forbidden, textResponse)),
+      webSocketHandshakeResponse.orRejection(
+        response(Forbidden, emptyResponse, headers = responseHeader("X-Rejection-Reason"))
+      ),
       textWebSocketMessage,
       textWebSocketMessage
     )
