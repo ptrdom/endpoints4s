@@ -1,9 +1,9 @@
 package endpoints4s.http4s.server
 
+import cats.effect.kernel.Deferred
 import cats.implicits._
 import endpoints4s.algebra.Documentation
 import endpoints4s.{Invalid, PartialInvariantFunctor, Tupler, Valid, Validated, algebra}
-import cats.effect.kernel.Deferred
 import fs2.{Pipe, Stream}
 import org.http4s.{Header, Headers}
 import org.http4s.server.websocket.WebSocketBuilder2
@@ -84,6 +84,24 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     * server backend (e.g., by `BlazeServerBuilder.withHttpWebSocketApp`)
     */
   type WebSocketRoute = WebSocketBuilder2[Effect] => Http4sRoute
+
+  /** Builds a WebSocket route that depends on the incoming opening handshake request.
+    *
+    * This gives access to the parts of the request that are not described by the endpoint,
+    * such as the headers that web browsers send implicitly (e.g., `Cookie` or `Origin`):
+    *
+    * {{{
+    *   webSocketRouteWithRequest { request =>
+    *     val origin = request.headers.get(ci"Origin").map(_.head.value)
+    *     chat.implementedBy(room => _.map(message => s"[$room] $message (from $origin)"))
+    *   }
+    * }}}
+    *
+    * @param route Function that returns the WebSocket route handling the given request
+    */
+  def webSocketRouteWithRequest(route: Http4sRequest => WebSocketRoute): WebSocketRoute =
+    webSocketBuilder =>
+      Function.unlift((request: Http4sRequest) => route(request)(webSocketBuilder).lift(request))
 
   /** Builds a route that handles all the given WebSocket `routes`, given the
     * `WebSocketBuilder2` provided by the server backend.

@@ -140,4 +140,29 @@ class ServerInterpreterTest
       }
     }
   }
+
+  "webSocketRouteWithRequest" should {
+    "give access to the opening handshake request" in {
+      val route = serverApi.webSocketRouteWithRequest { request =>
+        val origin = request.headers.get(org.typelevel.ci.CIString("Origin")).map(_.head.value)
+        serverApi.echoWebSocket.implementedBy(_ => _.map(m => s"$m from ${origin.getOrElse("?")}"))
+      }
+      serveHttpWebSocketApp(webSocketBuilder =>
+        HttpRoutes
+          .of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route))
+          .orNotFound
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/echo",
+          Seq(TextMessage("foo")),
+          1,
+          headers = Seq("Origin" -> "https://example.com")
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("foo from https://example.com")
+          ()
+        }
+      }
+    }
+  }
 }

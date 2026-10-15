@@ -90,6 +90,31 @@ definitions that use it can not be interpreted by them: you get a compilation er
 instead of a runtime failure. If some of your WebSocket endpoints should be usable from web
 browsers, define them in a trait that only extends `WebSockets`.
 
+### Headers sent implicitly by web browsers
+
+Web browsers send some headers implicitly in the opening handshake request, such as `Cookie`
+(e.g., to authenticate the user with a session cookie) or `Origin` (which servers should
+check to prevent cross-site WebSocket hijacking). Endpoints that are usable from web browsers
+can not describe them, since browser clients can not set them, but server implementations can
+still read them from the raw opening handshake request.
+
+With the Pekko HTTP server, wrap the route in Pekko HTTP directives:
+
+```scala
+extractRequest { request =>
+  val origin = request.headers.find(_.is("origin")).map(_.value())
+  chat.implementedBy(room => Flow[String].map(message => s"[$room] $message"))
+}
+```
+
+With the http4s server, use `webSocketRouteWithRequest`:
+
+```scala
+webSocketRouteWithRequest { request =>
+  val origin = request.headers.get(ci"Origin").map(_.head.value)
+  chat.implementedBy(room => _.map(message => s"[$room] $message"))
+}
+```
 ## Interpreters
 
 | Interpreter | `WebSockets` | `WebSocketsWithHandshakeHeaders` | Messages are handled by |

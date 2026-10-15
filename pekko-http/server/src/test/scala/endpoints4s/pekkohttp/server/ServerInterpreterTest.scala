@@ -9,6 +9,7 @@ import org.apache.pekko.http.scaladsl.model.{
   Uri,
   StatusCodes => Pekko
 }
+import org.apache.pekko.http.scaladsl.model.ws.TextMessage
 import org.apache.pekko.http.scaladsl.server.{Directives, Route, RouteConcatenation}
 import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
 import org.apache.pekko.stream.scaladsl.{Flow, Source}
@@ -147,4 +148,27 @@ class ServerInterpreterTest
     }
   }
 
+  "WebSocket routes" should {
+    "give access to the opening handshake request with extractRequest" in {
+      val route =
+        Directives.extractRequest { request =>
+          val origin = request.headers.find(_.is("origin")).map(_.value())
+          serverApi.echoWebSocket.implementedBy(_ =>
+            Flow[String].map(m => s"$m from ${origin.getOrElse("?")}")
+          )
+        }
+      serveRoute(route) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/echo",
+          Seq(TextMessage("foo")),
+          1,
+          headers = Seq("Origin" -> "https://example.com")
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("foo from https://example.com")
+          ()
+        }
+      }
+    }
+  }
 }

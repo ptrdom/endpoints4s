@@ -51,7 +51,18 @@ object EmptyWebSocketHandshakeResponse {
   *     versionedChat.implementedWithHandshake(offered => (offered.headOption, Flow[String]))
   * }}}
   *
-  * The connection is closed when the flow completes or fails. If a message sent by the
+  * Implementations can read the parts of the opening handshake request that are not described
+  * by the endpoint (e.g., the `Cookie` or `Origin` headers that web browsers send implicitly)
+  * by wrapping the route in Pekko HTTP directives:
+  *
+  * {{{
+  *   val route: Route =
+  *     extractRequest { request =>
+  *       val origin = request.headers.find(_.is("origin")).map(_.value())
+  *       chat.implementedBy(room => Flow[String].map(message => s"[$room] $message (from $origin)"))
+  *     }
+  * }}}
+  *  * The connection is closed when the flow completes or fails. If a message sent by the
   * client can not be decoded, [[handleWebSocketMessageDecodingError]] is called, and the stream of
   * messages received by the flow is completed.
   *
