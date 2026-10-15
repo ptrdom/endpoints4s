@@ -41,6 +41,7 @@ messages containing JSON documents, given an implicit `JsonCodec[A]` (as provide
 
 Interpreters provide a `JsonWebSocketMessages` trait to mix in, along with a JSON entities
 interpreter. The OpenAPI interpreter documents the JSON schema of the messages.
+
 ### Subprotocols
 
 In the opening handshake, the client can offer a list of
@@ -105,6 +106,7 @@ information of a rejection in its status code and headers, as in the example abo
 
 Apply `orRejection` last: the information added to the opening handshake response afterwards
 is not carried by rejections, so clients can not decode them.
+
 ## `WebSocketsWithHandshakeHeaders`
 
 @coordinates[algebra]
@@ -156,6 +158,7 @@ webSocketRouteWithRequest { request =>
   chat.implementedBy(room => _.map(message => s"[$room] $message"))
 }
 ```
+
 ## Interpreters
 
 | Interpreter | `WebSockets` | `WebSocketsWithHandshakeHeaders` | Messages are handled by |

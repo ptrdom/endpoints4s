@@ -63,7 +63,8 @@ object EmptyWebSocketHandshakeResponse {
   *       chat.implementedBy(room => Flow[String].map(message => s"[$room] $message (from $origin)"))
   *     }
   * }}}
-  *  * The connection is closed when the flow completes or fails. If a message sent by the
+  *
+  * The connection is closed when the flow completes or fails. If a message sent by the
   * client can not be decoded, [[handleWebSocketMessageDecodingError]] is called, and the stream of
   * messages received by the flow is completed.
   *
