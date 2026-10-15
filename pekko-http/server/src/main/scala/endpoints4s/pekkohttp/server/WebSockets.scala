@@ -10,8 +10,27 @@ import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.scaladsl.{Flow, Sink}
 import org.apache.pekko.util.ByteString
 
+import scala.annotation.implicitNotFound
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
+
+/** Evidence that the opening handshake response of a WebSocket endpoint carries no
+  * information (its type is `Unit`), so that the endpoint can be implemented without
+  * providing that information.
+  */
+@implicitNotFound(
+  "The opening handshake response of this WebSocket endpoint carries information of type ${B} (e.g., a selected subprotocol), so it must be implemented with `implementedWithHandshake`, which also returns that information."
+)
+sealed trait EmptyWebSocketHandshakeResponse[B] {
+  def value: B
+}
+
+object EmptyWebSocketHandshakeResponse {
+  implicit val unit: EmptyWebSocketHandshakeResponse[Unit] =
+    new EmptyWebSocketHandshakeResponse[Unit] {
+      def value: Unit = ()
+    }
+}
 
 /** Interpreter for the [[algebra.WebSockets]] algebra in the [[endpoints4s.pekkohttp.server]] family.
   *
@@ -190,8 +209,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       *                       connection, given the `A` value carried by the opening handshake
       *                       request.
       */
-    def implementedBy(implementation: A => Flow[C, S, Any])(implicit ev: Unit =:= B): Route =
-      implementedWithHandshake(a => (ev(()), implementation(a)))
+    def implementedBy(implementation: A => Flow[C, S, Any])(implicit
+        empty: EmptyWebSocketHandshakeResponse[B]
+    ): Route =
+      implementedWithHandshake(a => (empty.value, implementation(a)))
 
     /** @return A Pekko HTTP `Route` for this endpoint
       * @param implementation Asynchronous function that returns the `Flow` handling the
@@ -201,8 +222,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       */
     def implementedByAsync(
         implementation: A => Future[Flow[C, S, Any]]
-    )(implicit ev: Unit =:= B): Route =
-      implementedWithHandshakeAsync(a => implementation(a).map(flow => (ev(()), flow))(sameThread))
+    )(implicit empty: EmptyWebSocketHandshakeResponse[B]): Route =
+      implementedWithHandshakeAsync(a =>
+        implementation(a).map(flow => (empty.value, flow))(sameThread)
+      )
 
     /** @return A Pekko HTTP `Route` for this endpoint
       * @param implementation Function that returns the `B` value carried by the opening

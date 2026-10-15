@@ -10,7 +10,26 @@ import org.http4s.websocket.WebSocketFrame
 import org.typelevel.ci._
 import scodec.bits.ByteVector
 
+import scala.annotation.implicitNotFound
 import scala.util.control.NonFatal
+
+/** Evidence that the opening handshake response of a WebSocket endpoint carries no
+  * information (its type is `Unit`), so that the endpoint can be implemented without
+  * providing that information.
+  */
+@implicitNotFound(
+  "The opening handshake response of this WebSocket endpoint carries information of type ${B} (e.g., a selected subprotocol), so it must be implemented with `implementedWithHandshake`, which also returns that information."
+)
+sealed trait EmptyWebSocketHandshakeResponse[B] {
+  def value: B
+}
+
+object EmptyWebSocketHandshakeResponse {
+  implicit val unit: EmptyWebSocketHandshakeResponse[Unit] =
+    new EmptyWebSocketHandshakeResponse[Unit] {
+      def value: Unit = ()
+    }
+}
 
 /** Interpreter for the [[algebra.WebSockets]] algebra in the [[endpoints4s.http4s.server]] family.
   *
@@ -197,8 +216,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       */
     def implementedBy(
         implementation: A => Pipe[Effect, C, S]
-    )(implicit ev: Unit =:= B): WebSocketBuilder2[Effect] => Http4sRoute =
-      implementedWithHandshake(a => (ev(()), implementation(a)))
+    )(implicit
+        empty: EmptyWebSocketHandshakeResponse[B]
+    ): WebSocketBuilder2[Effect] => Http4sRoute =
+      implementedWithHandshake(a => (empty.value, implementation(a)))
 
     /** @return A function that builds a route for this endpoint, given the
       *         `WebSocketBuilder2` provided by the server backend
@@ -209,8 +230,10 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       */
     def implementedByEffect(
         implementation: A => Effect[Pipe[Effect, C, S]]
-    )(implicit ev: Unit =:= B): WebSocketBuilder2[Effect] => Http4sRoute =
-      implementedWithHandshakeEffect(implementation(_).map(pipe => (ev(()), pipe)))
+    )(implicit
+        empty: EmptyWebSocketHandshakeResponse[B]
+    ): WebSocketBuilder2[Effect] => Http4sRoute =
+      implementedWithHandshakeEffect(implementation(_).map(pipe => (empty.value, pipe)))
 
     /** @return A function that builds a route for this endpoint, given the
       *         `WebSocketBuilder2` provided by the server backend
