@@ -12,6 +12,8 @@ class EndpointsCodecsTestApi
     with algebra.circe.CounterCodecCirce
     with algebra.BasicAuthenticationTestApi
     with algebra.SumTypedEntitiesTestApi
+    with algebra.WebSocketsWithHandshakeHeadersTestApi
     with JsonEntitiesFromCodecs
     with ChunkedJsonEntities
     with BasicAuthentication
+    with WebSocketsWithHandshakeHeaders

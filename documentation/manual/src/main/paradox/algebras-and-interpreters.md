@@ -5,6 +5,7 @@
 * [JSON entities](algebras/json-entities.md)
 * [JSON schemas](algebras/json-schemas.md)
 * [Chunked entities](algebras/chunked-entities.md)
+* [WebSockets](algebras/websockets.md)
 * [Middlewares](algebras/middlewares.md)
 * [Assets](algebras/assets.md)
 * [Multiplexed endpoints](algebras/mux-endpoints.md)
@@ -98,6 +99,7 @@ work with JSON.
 |@ref[JsonEntities](algebras/json-entities.md)|JSON request and response entities|
 |@ref[JsonSchemas](algebras/json-schemas.md)|JSON schemas of data types|
 |@ref[ChunkedEntities](algebras/chunked-entities.md)|Streamed requests and responses|
+|@ref[WebSockets](algebras/websockets.md)|WebSocket endpoints|
 |@ref[Assets](algebras/assets.md)|Asset segments, endpoints serving fingerprinted assets|
 |@ref[MuxEndpoints](algebras/mux-endpoints.md)|Multiplexed HTTP endpoints|
 

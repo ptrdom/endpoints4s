@@ -11,7 +11,7 @@ import org.apache.pekko.http.scaladsl.model.{
 }
 import org.apache.pekko.http.scaladsl.server.{Directives, Route, RouteConcatenation}
 import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
-import org.apache.pekko.stream.scaladsl.Source
+import org.apache.pekko.stream.scaladsl.{Flow, Source}
 import endpoints4s.{Invalid, Valid, algebra}
 import endpoints4s.algebra.server.DecodedUrl
 
@@ -25,6 +25,7 @@ class ServerInterpreterTest
     with algebra.server.TextEntitiesTestSuite[EndpointsCodecsTestApi]
     with algebra.server.SumTypedEntitiesTestSuite[EndpointsCodecsTestApi]
     with algebra.server.ContentEncodingTestSuite[EndpointsCodecsTestApi]
+    with algebra.server.WebSocketsWithHandshakeHeadersTestSuite[EndpointsCodecsTestApi]
     with ScalatestRouteTest {
 
   val serverApi = new EndpointsCodecsTestApi
@@ -78,6 +79,15 @@ class ServerInterpreterTest
       runTests: Int => Unit
   ): Unit =
     serveRoute(endpoint.implementedByAsync(logic))(runTests)
+
+  def serveWebSocketEndpointWithHandshake[A, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
+      select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      endpoint.implementedWithHandshake(a => (select(a), Flow[C].map(reply(a, _))))
+    )(runTests)
 
   def decodeUrl[A](url: serverApi.Url[A])(rawValue: String): DecodedUrl[A] = {
     import java.io._

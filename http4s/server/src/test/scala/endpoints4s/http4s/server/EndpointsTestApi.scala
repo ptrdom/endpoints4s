@@ -8,6 +8,8 @@ class EndpointsTestApi
     with BasicAuthentication
     with JsonEntitiesFromSchemas
     with Assets
+    with WebSocketsWithHandshakeHeaders
+    with algebra.WebSocketsWithHandshakeHeadersTestApi
     with algebra.AssetsTestApi
     with algebra.EndpointsTestApi
     with algebra.BasicAuthenticationTestApi

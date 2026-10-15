@@ -1,6 +1,7 @@
 package endpoints4s.pekkohttp.client
 
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.http.scaladsl.model.Uri
 import org.apache.pekko.testkit.TestKit
 import endpoints4s.algebra
 import org.scalatest.BeforeAndAfterAll
@@ -18,6 +19,10 @@ class PekkoHttpClientUrlEncodingTest
     EndpointsSettings(
       PekkoHttpRequestExecutor
         .cachedHostConnectionPool("localhost", stubServerPortHTTP)
+    ),
+    WebSocketSettings(
+      Uri(s"ws://localhost:$stubServerPortHTTP"),
+      PekkoHttpWebSocketExecutor.default
     )
   )
 

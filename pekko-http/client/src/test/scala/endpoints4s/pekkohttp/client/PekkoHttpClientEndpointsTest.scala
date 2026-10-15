@@ -1,8 +1,9 @@
 package endpoints4s.pekkohttp.client
 
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.http.scaladsl.model.Uri
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{Sink, Source}
+import org.apache.pekko.stream.scaladsl.{Flow, Keep, Sink, Source}
 import org.apache.pekko.testkit.TestKit
 import endpoints4s.algebra
 import endpoints4s.algebra.ChunkedEntitiesTestApi
@@ -11,7 +12,7 @@ import endpoints4s.algebra.ChunkedJsonEntitiesTestApi
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
-class TestClient(settings: EndpointsSettings)(implicit
+class TestClient(settings: EndpointsSettings, val webSocketSettings: WebSocketSettings)(implicit
     EC: ExecutionContext,
     M: Materializer
 ) extends Endpoints(settings)
@@ -28,6 +29,8 @@ class TestClient(settings: EndpointsSettings)(implicit
     with ChunkedEntitiesTestApi
     with ChunkedJsonEntitiesTestApi
     with algebra.circe.CounterCodecCirce
+    with WebSocketsWithHandshakeHeaders
+    with algebra.WebSocketsWithHandshakeHeadersTestApi
 
 class PekkoHttpClientEndpointsTest
     extends algebra.client.EndpointsTestSuite[TestClient]
@@ -36,23 +39,32 @@ class PekkoHttpClientEndpointsTest
     with algebra.client.TextEntitiesTestSuite[TestClient]
     with algebra.client.SumTypedEntitiesTestSuite[TestClient]
     with algebra.client.ChunkedEntitiesTestSuite[TestClient]
-    with algebra.client.ChunkedJsonEntitiesTestSuite[TestClient] {
+    with algebra.client.ChunkedJsonEntitiesTestSuite[TestClient]
+    with algebra.client.WebSocketsWithHandshakeHeadersTestSuite[TestClient] {
 
   implicit val system: ActorSystem = ActorSystem()
   implicit val ec: ExecutionContext = system.dispatcher
+
+  lazy val webSocketSettings: WebSocketSettings =
+    WebSocketSettings(
+      Uri(s"ws://localhost:$stubServerPortHTTP"),
+      PekkoHttpWebSocketExecutor.default
+    )
 
   val client: TestClient = new TestClient(
     EndpointsSettings(
       PekkoHttpRequestExecutor
         .cachedHostConnectionPool("localhost", stubServerPortHTTP)
-    )
+    ),
+    webSocketSettings
   )
 
   val streamingClient: TestClient = new TestClient(
     EndpointsSettings(
       PekkoHttpRequestExecutor
         .cachedHostConnectionPool("localhost", stubServerPortHTTP)
-    )
+    ),
+    webSocketSettings
   )
 
   def call[Req, Resp](
@@ -76,11 +88,33 @@ class PekkoHttpClientEndpointsTest
   ): Future[B] =
     endpoint(Source.fromIterator(() => req.iterator))
 
+  def exchange[A, B, C, S](
+      endpoint: client.WebSocketEndpoint[A, B, C, S],
+      a: A,
+      messages: Seq[C],
+      expectedReplies: Int
+  ): Future[algebra.client.WebSocketExchange[B, S]] = {
+    val receive = Flow[S].take(expectedReplies.toLong).toMat(Sink.seq)(Keep.right)
+    // Keep the connection open after the messages have been sent, until the replies are received
+    val send = Source(messages.toList).concat(Source.maybe[C])
+    val (handshake, replies) =
+      endpoint(a, Flow.fromSinkAndSourceCoupledMat(receive, send)(Keep.left))
+    for {
+      handshake <- handshake
+      replies <- replies
+      _ <-
+        if (replies.size == expectedReplies) Future.unit
+        else Future.failed(new Exception(s"Connection closed after ${replies.size} replies"))
+    } yield algebra.client.WebSocketExchange(handshake, replies)
+  }
+
   clientTestSuite()
   basicAuthSuite()
   jsonFromCodecTestSuite()
   textEntitiesTestSuite()
   sumTypedRequestsTestSuite()
+  webSocketsTestSuite()
+  webSocketsWithHandshakeHeadersTestSuite()
 
   override def afterAll(): Unit = {
     TestKit.shutdownActorSystem(system)

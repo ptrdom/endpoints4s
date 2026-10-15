@@ -310,6 +310,9 @@ object OpenApi {
     if (operation.deprecated) {
       obj.value.put("deprecated", ujson.True)
     }
+    operation.extensions.foreach { case (name, value) =>
+      obj.value.put(name, value)
+    }
     obj
   }
 
@@ -671,18 +674,47 @@ final class Operation private (
     val tags: List[Tag],
     val security: List[SecurityRequirement],
     val callbacks: Map[String, Map[String, PathItem]],
-    val deprecated: Boolean
+    val deprecated: Boolean,
+    val extensions: Map[String, ujson.Value]
 ) extends Serializable {
 
+  // Kept for binary compatibility
+  private def this(
+      operationId: Option[String],
+      summary: Option[String],
+      description: Option[String],
+      parameters: List[Parameter],
+      requestBody: Option[RequestBody],
+      responses: Map[String, Response],
+      tags: List[Tag],
+      security: List[SecurityRequirement],
+      callbacks: Map[String, Map[String, PathItem]],
+      deprecated: Boolean
+  ) =
+    this(
+      operationId,
+      summary,
+      description,
+      parameters,
+      requestBody,
+      responses,
+      tags,
+      security,
+      callbacks,
+      deprecated,
+      Map.empty
+    )
+
   override def toString: String =
-    s"Operation($operationId, $summary, $description, $parameters, $requestBody, $responses, $tags, $security, $callbacks, $deprecated)"
+    s"Operation($operationId, $summary, $description, $parameters, $requestBody, $responses, $tags, $security, $callbacks, $deprecated, $extensions)"
 
   override def equals(other: Any): Boolean =
     other match {
       case that: Operation =>
         operationId == that.operationId && summary == that.summary && description == that.description && parameters == that.parameters &&
           requestBody == that.requestBody && responses == that.responses && tags == that.tags &&
-          security == that.security && callbacks == that.callbacks && deprecated == that.deprecated
+          security == that.security && callbacks == that.callbacks && deprecated == that.deprecated &&
+          extensions == that.extensions
     }
 
   override def hashCode(): Int =
@@ -696,7 +728,8 @@ final class Operation private (
       tags,
       security,
       callbacks,
-      deprecated
+      deprecated,
+      extensions
     )
 
   private[this] def copy(
@@ -709,9 +742,10 @@ final class Operation private (
       tags: List[Tag] = tags,
       security: List[SecurityRequirement] = security,
       callbacks: Map[String, Map[String, PathItem]] = callbacks,
-      deprecated: Boolean = deprecated
+      deprecated: Boolean = deprecated,
+      extensions: Map[String, ujson.Value] = extensions
   ): Operation =
-    Operation(
+    new Operation(
       id,
       summary,
       description,
@@ -721,7 +755,8 @@ final class Operation private (
       tags,
       security,
       callbacks,
-      deprecated
+      deprecated,
+      extensions
     )
 
   def withOperationId(operationId: Option[String]): Operation =
@@ -753,6 +788,10 @@ final class Operation private (
 
   def withDeprecated(deprecated: Boolean): Operation =
     copy(deprecated = deprecated)
+
+  /** Specification extensions (their names must start with `x-`) */
+  def withExtensions(extensions: Map[String, ujson.Value]): Operation =
+    copy(extensions = extensions)
 }
 
 object Operation {

@@ -12,7 +12,14 @@ import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.http.scaladsl.model.HttpMethods._
 import org.apache.pekko.http.scaladsl.model._
 import org.apache.pekko.http.scaladsl.model.headers._
+import org.apache.pekko.http.scaladsl.model.ws.{
+  BinaryMessage,
+  Message,
+  TextMessage,
+  WebSocketUpgrade
+}
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshal
+import org.apache.pekko.stream.scaladsl.Flow
 import org.apache.pekko.stream.scaladsl.Framing
 import org.apache.pekko.stream.scaladsl.Sink
 import org.apache.pekko.stream.scaladsl.Source
@@ -21,6 +28,7 @@ import com.typesafe.config.ConfigFactory
 
 import scala.concurrent.ExecutionContextExecutor
 import scala.concurrent.Future
+import scala.concurrent.duration._
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
@@ -38,6 +46,8 @@ object StubServer extends App {
   implicit val executionContext: ExecutionContextExecutor = actorSystem.dispatcher
 
   val requestHandler: HttpRequest => Future[HttpResponse] = {
+    case r if r.attribute(AttributeKeys.webSocketUpgrade).isDefined =>
+      webSocketHandler(r, r.attribute(AttributeKeys.webSocketUpgrade).get)
     case HttpRequest(
           GET,
           uri,
@@ -296,7 +306,7 @@ object StubServer extends App {
         if uri.toRelative == Uri(
           "/text"
         ) && requestEntity.contentType == ContentTypes.`text/plain(UTF-8)` =>
-      HttpResponse(entity = "Oekraïene")
+      HttpResponse(entity = "OekraÃ¯ene")
     case HttpRequest(
           POST,
           uri,
@@ -510,6 +520,73 @@ object StubServer extends App {
       HttpResponse(entity = "StubServer running!")
     case r: HttpRequest =>
       matcherExhausted(r)
+  }
+
+  /** Implements the endpoints of `endpoints4s.algebra.WebSocketsTestApi` and
+    * `endpoints4s.algebra.WebSocketsWithHandshakeHeadersTestApi`
+    */
+  private def webSocketHandler(r: HttpRequest, upgrade: WebSocketUpgrade): HttpResponse = {
+    // Replies to each text message `m` with `f(m)`, and to each binary message with the same message
+    def replyingWith(f: String => String): Flow[Message, Message, Any] =
+      Flow[Message].mapAsync(1) {
+        case text: TextMessage     => text.toStrict(5.seconds).map(m => TextMessage(f(m.text)))
+        case binary: BinaryMessage => binary.toStrict(5.seconds)
+      }
+    def badRequest = {
+      r.discardEntityBytes()
+      HttpResponse(StatusCodes.BadRequest)
+    }
+    // Decoded path segments
+    def segments(path: Uri.Path): List[String] =
+      path match {
+        case Uri.Path.Slash(tail)         => segments(tail)
+        case Uri.Path.Segment(head, tail) => head :: segments(tail)
+        case _                            => Nil
+      }
+    segments(r.uri.path) match {
+      case "ws" :: ("echo" | "binary-echo") :: Nil =>
+        upgrade.handleMessages(replyingWith(identity))
+      case "ws" :: "greeting" :: Nil =>
+        r.uri.query().get("name") match {
+          case Some(name) => upgrade.handleMessages(replyingWith(m => s"$m, $name!"))
+          case None       => badRequest
+        }
+      case "ws" :: "increment" :: Nil =>
+        upgrade.handleMessages(replyingWith {
+          case "0" => "zero" // Not a valid integer, used to test decoding failures
+          case n   => (n.toInt + 1).toString
+        })
+      case "ws" :: "subprotocol" :: Nil =>
+        // Selects the last offered subprotocol, and replies with all of them
+        val offered = upgrade.requestedProtocols
+        upgrade.handleMessages(replyingWith(_ => offered.mkString(",")), offered.lastOption)
+      case "ws" :: "token" :: Nil =>
+        upgrade.requestedProtocols match {
+          case Seq("endpoints4s", token) if token.startsWith("token.") =>
+            upgrade.handleMessages(
+              replyingWith(m => s"${token.stripPrefix("token.")}:$m"),
+              Some("endpoints4s")
+            )
+          case _ => badRequest
+        }
+      case "ws" :: "headers-and-subprotocols" :: prefix :: Nil =>
+        val offered = upgrade.requestedProtocols
+        r.headers.find(_.is("x-suffix")) match {
+          case Some(suffix) =>
+            upgrade.handleMessages(
+              replyingWith(m => s"$prefix$m${suffix.value}:${offered.mkString(",")}"),
+              offered.headOption
+            )
+          case None => badRequest
+        }
+      case "ws" :: "headers" :: prefix :: Nil =>
+        r.headers.find(_.is("x-suffix")) match {
+          case Some(suffix) =>
+            upgrade.handleMessages(replyingWith(m => s"$prefix$m${suffix.value}"))
+          case None => badRequest
+        }
+      case _ => matcherExhausted(r)
+    }
   }
 
   private def matcherExhausted(r: HttpRequest) = {

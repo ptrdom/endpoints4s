@@ -23,6 +23,7 @@ val `http4s-server` =
       libraryDependencies ++= Seq(
         "org.http4s" %% "http4s-core" % http4sVersion,
         "org.http4s" %% "http4s-dsl" % http4sVersion,
+        "org.http4s" %% "http4s-server" % http4sVersion,
         "org.http4s" %% "http4s-blaze-server" % http4sVersion % Test
       )
     )
@@ -40,14 +41,17 @@ val `http4s-client` =
       publishSettings,
       `scala 2.12 to dotty`,
       name := "http4s-client",
-      // versionPolicyIntention := Compatibility.None,
+      // Upgrading http4s-client to 0.23.12 (WebSocket client API) changes transitive dependencies on Scala.js
+      versionPolicyIntention := Compatibility.None,
       libraryDependencies ++= Seq(
-        "org.http4s" %%% "http4s-client" % http4sVersion
+        // WebSocket client API (`WSClient`) requires 0.23.12
+        "org.http4s" %%% "http4s-client" % http4sClientVersion
       )
     )
     .jvmSettings(
       libraryDependencies ++= Seq(
-        "org.http4s" %% "http4s-async-http-client" % http4sVersion % Test
+        "org.http4s" %% "http4s-async-http-client" % http4sVersion % Test,
+        "org.http4s" %% "http4s-jdk-http-client" % http4sJdkHttpClientVersion % Test
       )
     )
     .jsSettings(

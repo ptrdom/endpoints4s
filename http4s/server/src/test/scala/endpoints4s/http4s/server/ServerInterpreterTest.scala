@@ -9,10 +9,12 @@ import endpoints4s.algebra.server.{
   EndpointsTestSuite,
   JsonEntitiesFromSchemasTestSuite,
   SumTypedEntitiesTestSuite,
-  TextEntitiesTestSuite
+  TextEntitiesTestSuite,
+  WebSocketsWithHandshakeHeadersTestSuite
 }
 import org.http4s.server.Router
-import org.http4s.{HttpRoutes, Uri}
+import org.http4s.server.websocket.WebSocketBuilder2
+import org.http4s.{HttpApp, HttpRoutes, Uri}
 import org.http4s.blaze.server.BlazeServerBuilder
 import endpoints4s.algebra.server.AssetsTestSuite
 import cats.effect.unsafe.implicits.global
@@ -24,6 +26,7 @@ class ServerInterpreterTest
     with TextEntitiesTestSuite[EndpointsTestApi]
     with SumTypedEntitiesTestSuite[EndpointsTestApi]
     with AssetsTestSuite[EndpointsTestApi]
+    with WebSocketsWithHandshakeHeadersTestSuite[EndpointsTestApi]
     with AssetsResourcesTest {
 
   val serverApi = new EndpointsTestApi
@@ -69,20 +72,39 @@ class ServerInterpreterTest
     serveGeneralEndpoint(endpoint, identity[Resp])(runTests)
 
   def serveManyEndpoints(endpoints: EndpointWithImplementation*)(runTests: Int => Unit): Unit = {
+    val service = HttpRoutes.of[IO](
+      serverApi.routesFromEndpoints(endpoints.map(e => e.endpoint.implementedBy(e.impl)): _*)
+    )
+    serveHttpWebSocketApp(_ => Router("/" -> service).orNotFound)(runTests)
+  }
+
+  def serveWebSocketEndpointWithHandshake[A, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
+      select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit = {
+    val route = endpoint.implementedWithHandshake { a =>
+      val pipe: fs2.Pipe[IO, C, S] = _.map(reply(a, _))
+      (select(a), pipe)
+    }
+    serveHttpWebSocketApp(webSocketBuilder =>
+      HttpRoutes.of[IO](serverApi.routesFromEndpoints(route(webSocketBuilder))).orNotFound
+    )(runTests)
+  }
+
+  private def serveHttpWebSocketApp(
+      httpWebSocketApp: WebSocketBuilder2[IO] => HttpApp[IO]
+  )(runTests: Int => Unit): Unit = {
     val port = {
       val socket = new ServerSocket(0)
       try socket.getLocalPort
       finally if (socket != null) socket.close()
     }
 
-    val service = HttpRoutes.of[IO](
-      serverApi.routesFromEndpoints(endpoints.map(e => e.endpoint.implementedBy(e.impl)): _*)
-    )
-    val httpApp = Router("/" -> service).orNotFound
     val server =
       BlazeServerBuilder[IO]
         .bindHttp(port, "localhost")
-        .withHttpApp(httpApp)
+        .withHttpWebSocketApp(httpWebSocketApp)
     server.resource.use(_ => IO(runTests(port))).unsafeRunSync()
   }
 }

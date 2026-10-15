@@ -1,0 +1,116 @@
+# WebSockets
+
+## `WebSockets`
+
+This algebra provides vocabulary to describe [WebSocket](https://en.wikipedia.org/wiki/WebSocket)
+endpoints.
+
+@coordinates[algebra]
+
+@scaladoc[API documentation](endpoints4s.algebra.WebSockets)
+
+A WebSocket endpoint is described by its opening handshake (a request sent by the client, and
+a response sent by the server), the type of messages sent by the client, and the type of
+messages sent by the server:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #websocket-endpoint }
+
+The type `WebSocketEndpoint[String, Unit, String, String]` represents a WebSocket endpoint
+whose opening handshake request carries a `String` (the chat room), whose opening handshake
+response carries no information, and whose client and server exchange `String` messages.
+
+The opening handshake request starts from a URL (`webSocketHandshakeRequest(url)`), and the
+opening handshake response starts empty (`webSocketHandshakeResponse`). Both can be enriched
+with more information (subprotocols, or request headers), the same way `addHeaders` enriches
+a regular `Request`.
+
+Messages are either text messages (`textWebSocketMessage`) or binary messages
+(`binaryWebSocketMessage`). They can be transformed with `xmap` and `xmapPartial`:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #message-xmap }
+
+When a received message can not be decoded, the connection is terminated.
+
+### Subprotocols
+
+In the opening handshake, the client can offer a list of
+[subprotocols](https://www.rfc-editor.org/rfc/rfc6455#section-1.9) (in the
+`Sec-WebSocket-Protocol` request header), and the server can select one of them (in the
+`Sec-WebSocket-Protocol` response header). Add the offered subprotocols to the opening
+handshake request with `addSubprotocols`, and the selected subprotocol to the opening
+handshake response with `addSubprotocol`:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #subprotocols }
+
+The client offers subprotocols for each connection, and the server selects one for each
+connection. The algebra does not impose any negotiation policy: server implementations
+receive the offered subprotocols in the order they were sent (which is, by convention, the
+order of preference of the client), and return the selected one.
+
+Since the subprotocols are the only part of the opening handshake request that web browsers
+let scripts set (besides the URL), they are sometimes used to carry custom data, such as an
+authentication token. `offeredSubprotocols` and `selectedSubprotocol` can be transformed with
+`xmap` and `xmapPartial` to model such conventions:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #subprotocols-custom-data }
+
+Servers reject the opening handshake with a client error when the offered subprotocols can
+not be decoded, and clients fail the connection when the selected subprotocol can not be
+decoded.
+
+Keep in mind the following constraints, which are not enforced by the algebra:
+
+- each subprotocol must be an HTTP token, and the offered subprotocols must be distinct
+  (web browsers refuse to open a connection otherwise), so custom data has to be encoded
+  accordingly (e.g., in base64url),
+- the selected subprotocol should be one of the offered subprotocols (clients that comply
+  with RFC 6455, including web browsers, fail the connection otherwise),
+- some clients (including the Pekko HTTP client) fail the connection when they offered
+  subprotocols and the server selected none.
+
+## `WebSocketsWithHandshakeHeaders`
+
+@coordinates[algebra]
+
+@scaladoc[API documentation](endpoints4s.algebra.WebSocketsWithHandshakeHeaders)
+
+Web browsers do not let scripts set the headers of the opening handshake (the
+[WebSocket API](https://websockets.spec.whatwg.org/) only lets them choose the URL and the
+subprotocols). This is why the `WebSockets` algebra only describes the URL and the
+subprotocols of the opening handshake. Note that web browsers still send some headers
+implicitly, such as cookies.
+
+The `WebSocketsWithHandshakeHeaders` algebra adds the operation `addHeaders` to opening
+handshake requests:
+
+@@snip [WebSocketsDocs.scala](/algebras/algebra/src/test/scala/endpoints4s/algebra/WebSocketsDocs.scala) { #websocket-endpoint-with-headers }
+
+Browser-based client interpreters do not implement this algebra, so endpoint
+definitions that use it can not be interpreted by them: you get a compilation error
+instead of a runtime failure. If some of your WebSocket endpoints should be usable from web
+browsers, define them in a trait that only extends `WebSockets`.
+
+## Interpreters
+
+| Interpreter | `WebSockets` | `WebSocketsWithHandshakeHeaders` | Messages are handled by |
+|---|---|---|---|
+| Pekko HTTP server | ✓ | ✓ | a `Flow[C, S, Any]` |
+| http4s server | ✓ | ✓ | a `Pipe[F, C, S]` (requires a `WebSocketBuilder2`) |
+| Pekko HTTP client | ✓ | ✓ | a `Flow[S, C, M]` |
+| http4s client | ✓ | ✓ (JVM only) | a `Resource` of `WebSocketConnection` |
+| sttp client | ✓ | ✓ | a function of `WebSocketConnection` |
+| Scala.js web (Fetch) client | ✓ | | a `WebSocketHandler` |
+| OpenAPI | ✓ | ✓ | (documented with an `x-websocket` extension) |
+
+Server interpreters implement endpoints whose opening handshake response carries no
+information with `implementedBy`, and the other endpoints with `implementedWithHandshake`,
+which also returns the information carried by the opening handshake response.
+
+The sttp client backends based on `java.net.http.HttpClient` do not expose the headers of the
+opening handshake response, so the selected subprotocol is always decoded from `None` with
+these backends.
+
+OpenAPI does not support WebSockets, so the OpenAPI interpreter documents the opening
+handshake as a `GET` operation with a `101` response, documents the subprotocols as
+`Sec-WebSocket-Protocol` request and response headers, and describes the messages in an
+`x-websocket` specification extension.

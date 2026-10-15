@@ -1,0 +1,87 @@
+package endpoints4s.openapi
+
+import endpoints4s.algebra
+import endpoints4s.openapi.model.{Info, OpenApi}
+import org.scalatest.wordspec.AnyWordSpec
+
+class WebSocketsTest extends AnyWordSpec {
+
+  object WebSocketsDocs
+      extends algebra.WebSocketsWithHandshakeHeadersTestApi
+      with Endpoints
+      with WebSocketsWithHandshakeHeaders {
+
+    val documentation: ujson.Value =
+      ujson.read(
+        OpenApi.stringEncoder.encode(
+          openApi(Info("WebSockets", "1.0"))(
+            greetingWebSocket,
+            binaryEchoWebSocket,
+            subprotocolWebSocket,
+            headersWebSocket
+          )
+        )
+      )
+  }
+
+  def operation(path: String): ujson.Value =
+    WebSocketsDocs.documentation("paths")(path)("get")
+
+  "WebSocket endpoints" should {
+
+    "be documented as a GET operation with a 101 response" in {
+      val greeting = operation("/ws/greeting")
+      assert(greeting("responses").obj.keySet.contains("101"))
+      assert(greeting("responses")("101")("description").str == "Switching Protocols")
+      assert(greeting("parameters").arr.map(_("name").str) == Seq("name"))
+    }
+
+    "describe their messages in the x-websocket extension" in {
+      assert(
+        operation("/ws/greeting")("x-websocket") == ujson.Obj(
+          "clientMessages" -> ujson
+            .Obj("type" -> "text", "schema" -> ujson.Obj("type" -> "string")),
+          "serverMessages" -> ujson.Obj("type" -> "text", "schema" -> ujson.Obj("type" -> "string"))
+        )
+      )
+      assert(
+        operation("/ws/binary-echo")("x-websocket")("clientMessages") == ujson.Obj(
+          "type" -> "binary",
+          "schema" -> ujson.Obj("type" -> "string", "format" -> "binary")
+        )
+      )
+    }
+
+    "document the subprotocols as Sec-WebSocket-Protocol headers" in {
+      val subprotocol = operation("/ws/subprotocol")
+      assert(
+        subprotocol("parameters").arr.map { p =>
+          (p("name").str, p("in").str, p.obj.get("required").exists(_.bool))
+        } == Seq(("Sec-WebSocket-Protocol", "header", false))
+      )
+      assert(
+        subprotocol("responses")("101")("headers").obj.keySet == Set("Sec-WebSocket-Protocol")
+      )
+      val greeting = operation("/ws/greeting")
+      assert(!greeting("responses")("101").obj.contains("headers"))
+    }
+
+    "document the headers of the opening handshake" in {
+      val parameters = operation("/ws/headers/{prefix}")("parameters").arr
+      assert(
+        parameters.map(p => (p("name").str, p("in").str)) == Seq(
+          "prefix" -> "path",
+          "X-Suffix" -> "header"
+        )
+      )
+    }
+
+    "keep the extension when security requirements are added" in {
+      val secured =
+        WebSocketsDocs.greetingWebSocket.withSecurityRequirements()
+      assert(
+        secured.item.operations("get").extensions.contains("x-websocket")
+      )
+    }
+  }
+}
