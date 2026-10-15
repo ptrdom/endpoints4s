@@ -352,17 +352,21 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         http4sRequest: Http4sRequest,
         a: A
     ): Effect[Http4sResponse] =
-      Effect
-        .catchNonFatal(implementation(a))
-        .flatten
-        .flatMap { case (b, pipe) =>
-          response.encode(b) match {
-            case Left(rejection) => rejection.pure[Effect]
-            case Right(headers)  => webSocketBuilder.withHeaders(headers).build(framesPipe(pipe))
+      if (!isWebSocketUpgrade(http4sRequest)) {
+        // Do not run the implementation: the server backend answers with the response it
+        // sends to requests that are not WebSocket opening handshakes
+        webSocketBuilder.build(_ => Stream.empty)
+      } else
+        Effect
+          .catchNonFatal(implementation(a))
+          .flatten
+          .flatMap { case (b, pipe) =>
+            response.encode(b) match {
+              case Left(rejection) => rejection.pure[Effect]
+              case Right(headers)  => webSocketBuilder.withHeaders(headers).build(framesPipe(pipe))
+            }
           }
-
-        }
-        .recoverWith { case NonFatal(t) => handleServerError(http4sRequest, t) }
+          .recoverWith { case NonFatal(t) => handleServerError(http4sRequest, t) }
 
     private def framesPipe(pipe: Pipe[Effect, C, S]): Pipe[Effect, WebSocketFrame, WebSocketFrame] =
       frames =>
@@ -387,6 +391,17 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
               case None          => Stream.empty
             }
         }
+  }
+
+  /** Whether the request is a WebSocket opening handshake (its `Upgrade` header contains
+    * `websocket`, and its `Connection` header contains `upgrade`)
+    */
+  private def isWebSocketUpgrade(request: Http4sRequest): Boolean = {
+    def containsToken(name: CIString, token: String): Boolean =
+      request.headers
+        .get(name)
+        .exists(_.exists(_.value.split(',').exists(_.trim.equalsIgnoreCase(token))))
+    containsToken(ci"Upgrade", "websocket") && containsToken(ci"Connection", "upgrade")
   }
 
   private def invalidDataCloseFrame(invalid: Invalid): Option[WebSocketFrame] = {

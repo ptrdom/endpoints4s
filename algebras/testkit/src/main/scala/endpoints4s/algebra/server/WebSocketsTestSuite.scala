@@ -21,6 +21,7 @@ import org.apache.pekko.stream.scaladsl.{Flow, Keep, Sink, Source}
 import org.apache.pekko.util.ByteString
 
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.Future
 
@@ -208,11 +209,17 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       }
     }
 
-    "reject requests that are not WebSocket opening handshakes" in {
-      serveWebSocketEndpoint[Unit, String, String](serverApi.echoWebSocket, (_, s) => s) { port =>
+    "reject requests that are not WebSocket opening handshakes, without calling the implementation" in {
+      val calls = new AtomicInteger(0)
+      serveWebSocketEndpointWithHandshake[Unit, Unit, String, String](
+        serverApi.echoWebSocket,
+        _ => { calls.incrementAndGet(); () },
+        (_, s) => s
+      ) { port =>
         whenReady(send(HttpRequest(uri = s"http://localhost:$port/ws/echo"))) {
           case (response, _) =>
             response.status.isFailure() shouldBe true
+            calls.get() shouldEqual 0
             ()
         }
       }
