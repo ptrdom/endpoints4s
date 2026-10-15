@@ -26,12 +26,34 @@ trait WebSocketHandler[B, C, S] {
   /** Called when the connection has been closed */
   def onClose(code: Int, reason: String, wasClean: Boolean): Unit = ()
 
-  /** Called when the connection failed (e.g., because the opening handshake failed, in which
-    * case web browsers do not provide any detail), or when the selected subprotocol or a
-    * message sent by the server could not be decoded (the connection is then closed).
+  /** Called when the connection failed:
+    *
+    *  - with a [[WebSocketHandshakeException]] if the connection could not be opened (e.g.,
+    *    because the server rejected the opening handshake, in which case web browsers do not
+    *    provide any detail), or if the selected subprotocol could not be decoded,
+    *  - with a [[WebSocketMessageDecodingException]] if a message sent by the server could
+    *    not be decoded,
+    *  - with another exception if the connection failed after it was opened.
+    *
+    * The connection is then closed.
     */
   def onError(error: Throwable): Unit = ()
 }
+
+/** Failure of the opening handshake of a WebSocket connection
+  *
+  * @param message Description of the failure
+  * @param cause   Underlying error, if any
+  */
+class WebSocketHandshakeException(message: String, cause: Throwable = null)
+    extends Exception(s"WebSocket opening handshake failed: $message", cause)
+
+/** Failure to decode a message sent by the server
+  *
+  * @param errors Decoding errors
+  */
+class WebSocketMessageDecodingException(val errors: Seq[String])
+    extends Exception(s"Invalid WebSocket message: ${errors.mkString(". ")}")
 
 /** An opened (or opening) WebSocket connection
   *
@@ -238,23 +260,31 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
           def close(code: Int, reason: String): Unit = ws.close(code, reason)
           def webSocket: dom.WebSocket = ws
         }
-      ws.onopen = _ =>
+      var opened = false
+      ws.onopen = _ => {
+        opened = true
         response.decode(Option(ws.protocol).filter(_.nonEmpty)) match {
           case Valid(b) => handler.onOpen(connection, b)
           case Invalid(errors) =>
-            handler.onError(
-              new Exception(s"WebSocket opening handshake failed: ${errors.mkString(". ")}")
-            )
+            handler.onError(new WebSocketHandshakeException(errors.mkString(". ")))
             ws.close()
         }
+      }
       ws.onmessage = event =>
         serverMessage.decode(event.data) match {
           case Valid(s) => handler.onMessage(connection, s)
           case Invalid(errors) =>
-            handler.onError(new Exception(errors.mkString(". ")))
+            handler.onError(new WebSocketMessageDecodingException(errors))
             ws.close()
         }
-      ws.onerror = _ => handler.onError(new Exception("WebSocket connection failed"))
+      ws.onerror = _ =>
+        handler.onError(
+          if (opened) new Exception("WebSocket connection failed")
+          else
+            new WebSocketHandshakeException(
+              "the connection could not be opened (web browsers do not provide details)"
+            )
+        )
       ws.onclose = event => handler.onClose(event.code, event.reason, event.wasClean)
       connection
     }

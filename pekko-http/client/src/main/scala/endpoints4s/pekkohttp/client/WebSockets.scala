@@ -55,9 +55,17 @@ object PekkoHttpWebSocketExecutor {
 /** Failure of the opening handshake of a WebSocket connection
   *
   * @param message Description of the failure
+  * @param cause   Underlying error, if any
   */
-class WebSocketHandshakeException(message: String)
-    extends Exception(s"WebSocket opening handshake failed: $message")
+class WebSocketHandshakeException(message: String, cause: Throwable = null)
+    extends Exception(s"WebSocket opening handshake failed: $message", cause)
+
+/** Failure to decode a message sent by the server
+  *
+  * @param errors Decoding errors
+  */
+class WebSocketMessageDecodingException(val errors: Seq[String])
+    extends Exception(s"Invalid WebSocket message: ${errors.mkString(". ")}")
 
 /** Opening handshake request
   *
@@ -83,7 +91,8 @@ final case class WebSocketHandshakeRequestParts(
   * }}}
   *
   * The connection is closed when the flow completes or fails. If a message sent by the server
-  * can not be decoded, the stream of messages received by the flow fails.
+  * can not be decoded, the stream of messages received by the flow fails with a
+  * [[WebSocketMessageDecodingException]].
   *
   * Rejections of the opening handshake (see `addWebSocketHandshakeResponseRejection`) are
   * decoded from the status code and the headers of the response that rejects the opening
@@ -309,7 +318,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         .map { message =>
           serverMessage.decode(message) match {
             case Valid(s)        => s
-            case Invalid(errors) => throw new Exception(errors.mkString(". "))
+            case Invalid(errors) => throw new WebSocketMessageDecodingException(errors)
           }
         }
         .viaMat(flow)((_, m) => m)

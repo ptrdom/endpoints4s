@@ -48,6 +48,12 @@ class Http4sClientWebSocketsTest
   // The http4s WebSocket client does not expose the headers of the opening handshake response
   override def exposesHandshakeResponseHeaders: Boolean = false
 
+  def isHandshakeFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketHandshakeException]
+
+  def isMessageDecodingFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketMessageDecodingException]
+
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
       a: A,

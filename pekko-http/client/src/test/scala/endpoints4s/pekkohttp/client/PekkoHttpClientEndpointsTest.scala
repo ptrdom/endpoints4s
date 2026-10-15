@@ -96,6 +96,12 @@ class PekkoHttpClientEndpointsTest
 
   override def decodesHandshakeRejections: Boolean = true
 
+  def isHandshakeFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketHandshakeException]
+
+  def isMessageDecodingFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketMessageDecodingException]
+
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
       a: A,

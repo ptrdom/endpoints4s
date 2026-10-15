@@ -11,9 +11,20 @@ import _root_.sttp.monad.MonadError
 import _root_.sttp.monad.syntax._
 import _root_.sttp.ws.{WebSocket => SttpWebSocket, WebSocketFrame}
 
-/** Failure of the opening handshake of a WebSocket connection */
-class WebSocketHandshakeException(message: String)
-    extends Exception(s"WebSocket opening handshake failed: $message")
+/** Failure of the opening handshake of a WebSocket connection
+  *
+  * @param message Description of the failure
+  * @param cause   Underlying error, if any
+  */
+class WebSocketHandshakeException(message: String, cause: Throwable = null)
+    extends Exception(s"WebSocket opening handshake failed: $message", cause)
+
+/** Failure to decode a message sent by the server
+  *
+  * @param errors Decoding errors
+  */
+class WebSocketMessageDecodingException(val errors: Seq[String])
+    extends Exception(s"Invalid WebSocket message: ${errors.mkString(". ")}")
 
 /** Interpreter for the [[algebra.WebSockets]] algebra in the [[endpoints4s.sttp.client]] family.
   *
@@ -224,14 +235,15 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
     /** Sends a message to the server */
     def send(c: C): R[Unit] = ws.send(clientMessage.encode(c))
 
-    /** Receives the next message sent by the server. Fails if the message can not be decoded,
-      * or with `sttp.ws.WebSocketClosed` if the connection has been closed.
+    /** Receives the next message sent by the server. Fails with a
+      * [[WebSocketMessageDecodingException]] if the message can not be decoded, or with
+      * `sttp.ws.WebSocketClosed` if the connection has been closed.
       */
     def receive(): R[S] =
       receiveDataFrame(None).flatMap { frame =>
         serverMessage.decode(frame) match {
           case Valid(s)        => monad.unit(s)
-          case Invalid(errors) => monad.error(new Exception(errors.mkString(". ")))
+          case Invalid(errors) => monad.error(new WebSocketMessageDecodingException(errors))
         }
       }
 

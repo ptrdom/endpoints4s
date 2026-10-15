@@ -1,6 +1,7 @@
 package endpoints4s.algebra.client
 
 import endpoints4s.Invalid
+import org.scalatest.Assertion
 import endpoints4s.algebra.{
   JsonWebSocketsTestApi,
   User,
@@ -59,6 +60,20 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
   ): Future[Option[R]] =
     exchange(endpoint, a, Nil, 0).map(_.handshake.left.toOption)
 
+  /** Whether `error` is the error reported by the client when the opening handshake fails */
+  def isHandshakeFailure(error: Throwable): Boolean
+
+  /** Whether `error` is the error reported by the client when a message sent by the server can
+    * not be decoded
+    */
+  def isMessageDecodingFailure(error: Throwable): Boolean
+
+  /** Checks that `future` fails with an error that satisfies `expected` */
+  def failsWith(future: => Future[Any])(expected: Throwable => Boolean): Future[Assertion] =
+    recoverToExceptionIf[Throwable](future).map { error =>
+      assert(expected(error), s"Unexpected error: $error")
+    }
+
   def webSocketsTestSuite() = {
 
     "WebSockets" should {
@@ -89,9 +104,7 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
       }
 
       "fail when a message sent by the server can not be decoded" in {
-        recoverToSucceededIf[Throwable] {
-          exchange(client.incrementWebSocket, (), Seq(0), 1)
-        }
+        failsWith(exchange(client.incrementWebSocket, (), Seq(0), 1))(isMessageDecodingFailure)
       }
 
       "offer subprotocols in the given order, and decode the selected subprotocol" in {
@@ -134,9 +147,7 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
             textWebSocketMessage
           )
         }
-        recoverToSucceededIf[Throwable] {
-          exchange(invalidSelection, Seq("foo"), Seq("foo"), 1)
-        }
+        failsWith(exchange(invalidSelection, Seq("foo"), Seq("foo"), 1))(isHandshakeFailure)
       }
 
       "accept the opening handshake when the server does" in {
@@ -154,9 +165,7 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
         }
       } else {
         "fail when the server rejects the opening handshake" in {
-          recoverToSucceededIf[Throwable] {
-            exchange(client.guardedWebSocket, "wrong", Seq("foo"), 1)
-          }
+          failsWith(exchange(client.guardedWebSocket, "wrong", Seq("foo"), 1))(isHandshakeFailure)
         }
       }
 
@@ -170,9 +179,7 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
             textWebSocketMessage
           )
         }
-        recoverToSucceededIf[Throwable] {
-          exchange(missing, (), Seq("foo"), 1)
-        }
+        failsWith(exchange(missing, (), Seq("foo"), 1))(isHandshakeFailure)
       }
     }
   }
@@ -201,9 +208,9 @@ trait WebSocketsWithHandshakeHeadersTestSuite[T <: WebSocketsWithHandshakeHeader
         }
       } else {
         "fail when the headers of the opening handshake response can not be read" in {
-          recoverToSucceededIf[Throwable] {
-            exchange(client.responseHeadersWebSocket, (), Seq("foo"), 1)
-          }
+          failsWith(exchange(client.responseHeadersWebSocket, (), Seq("foo"), 1))(
+            isHandshakeFailure
+          )
         }
       }
 

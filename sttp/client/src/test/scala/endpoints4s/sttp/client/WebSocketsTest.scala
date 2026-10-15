@@ -44,6 +44,12 @@ class WebSocketsTestHttpClient
 
   override def decodesHandshakeRejections: Boolean = true
 
+  def isHandshakeFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketHandshakeException]
+
+  def isMessageDecodingFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketMessageDecodingException]
+
   override def handshakeRejection[A, R, B, C, S](
       endpoint: client.WebSocketEndpoint[A, Either[R, B], C, S],
       a: A

@@ -36,6 +36,12 @@ class Http4sClientWebSocketsTest
   def call[Req, Resp](endpoint: client.Endpoint[Req, Resp], args: Req): Future[Resp] =
     endpoint.sendAndConsume(args).unsafeToFuture()
 
+  def isHandshakeFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketHandshakeException]
+
+  def isMessageDecodingFailure(error: Throwable): Boolean =
+    error.isInstanceOf[WebSocketMessageDecodingException]
+
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
       a: A,

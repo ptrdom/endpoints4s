@@ -176,6 +176,11 @@ The http4s server then closes the connection with the status code 1007 (invalid 
 Pekko HTTP server closes it with the status code 1000 (normal closure), because Pekko HTTP
 does not let WebSocket handlers choose the status code.
 
+Client interpreters report failures with exceptions defined in their package: a
+`WebSocketHandshakeException` when the connection can not be opened (e.g., the server rejected
+the opening handshake, or the opening handshake response can not be decoded), and a
+`WebSocketMessageDecodingException` when a message sent by the server can not be decoded.
+
 The sttp client backends based on `java.net.http.HttpClient` do not expose the headers of the
 opening handshake response, so the selected subprotocol is always decoded from `None` with
 these backends.

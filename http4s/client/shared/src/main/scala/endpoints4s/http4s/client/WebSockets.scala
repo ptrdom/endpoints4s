@@ -16,6 +16,21 @@ import org.http4s.{Header, Headers, Method, Uri}
 import org.typelevel.ci._
 import scodec.bits.ByteVector
 
+/** Failure of the opening handshake of a WebSocket connection
+  *
+  * @param message Description of the failure
+  * @param cause   Underlying error, if any
+  */
+class WebSocketHandshakeException(message: String, cause: Throwable = null)
+    extends Exception(s"WebSocket opening handshake failed: $message", cause)
+
+/** Failure to decode a message sent by the server
+  *
+  * @param errors Decoding errors
+  */
+class WebSocketMessageDecodingException(val errors: Seq[String])
+    extends Exception(s"Invalid WebSocket message: ${errors.mkString(". ")}")
+
 /** Interpreter for the [[algebra.WebSockets]] algebra in the [[endpoints4s.http4s.client]]
   * family.
   *
@@ -199,19 +214,22 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     def sendPipe: Pipe[Effect, C, Unit] = _.map(clientMessage.encode).through(underlying.sendPipe)
 
     /** Receives the next message sent by the server, or `None` if the connection has been
-      * closed. Fails if the message can not be decoded.
+      * closed. Fails with a [[WebSocketMessageDecodingException]] if the message can not be
+      * decoded.
       */
     def receive: Effect[Option[S]] =
       underlying.receive.flatMap(_.traverse(decode))
 
-    /** The stream of messages sent by the server. Fails if a message can not be decoded. */
+    /** The stream of messages sent by the server. Fails with a
+      * [[WebSocketMessageDecodingException]] if a message can not be decoded.
+      */
     def receiveStream: Stream[Effect, S] =
       underlying.receiveStream.evalMap(decode)
 
     private def decode(frame: WSDataFrame): Effect[S] =
       serverMessage.decode(frame) match {
         case Valid(s)        => effect.pure(s)
-        case Invalid(errors) => effect.raiseError(new Exception(errors.mkString(". ")))
+        case Invalid(errors) => effect.raiseError(new WebSocketMessageDecodingException(errors))
       }
   }
 
@@ -228,23 +246,31 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     /** Opens a connection to this WebSocket endpoint. The connection is closed when the
       * resource is released.
       *
-      * The resource fails to be acquired if the opening handshake fails (including when the
-      * selected subprotocol can not be decoded).
+      * The resource fails to be acquired with a [[WebSocketHandshakeException]] if the
+      * connection can not be opened (the underlying error, if any, is its cause), including
+      * when the server rejects the opening handshake, or when the selected subprotocol can not
+      * be decoded.
       *
       * @param a Information carried by the opening handshake request
       */
     def apply(a: A): Resource[Effect, WebSocketConnection[B, C, S]] =
       webSocketClient
         .connectHighLevel(request.encode(a))
-        .evalMap { connection =>
-          response.decode(connection.subprotocol) match {
-            case Valid(b) =>
-              effect.pure(new WebSocketConnection(b, connection, clientMessage, serverMessage))
-            case Invalid(errors) =>
-              effect.raiseError[WebSocketConnection[B, C, S]](
-                new Exception(s"WebSocket opening handshake failed: ${errors.mkString(". ")}")
-              )
-          }
+        .attempt
+        .evalMap {
+          case Left(error) =>
+            effect.raiseError[WebSocketConnection[B, C, S]](
+              new WebSocketHandshakeException(error.toString, error)
+            )
+          case Right(connection) =>
+            response.decode(connection.subprotocol) match {
+              case Valid(b) =>
+                effect.pure(new WebSocketConnection(b, connection, clientMessage, serverMessage))
+              case Invalid(errors) =>
+                effect.raiseError[WebSocketConnection[B, C, S]](
+                  new WebSocketHandshakeException(errors.mkString(". "))
+                )
+            }
         }
   }
 
