@@ -6,6 +6,7 @@ import org.apache.pekko.http.scaladsl.model.ws.{
   BinaryMessage,
   InvalidUpgradeResponse,
   Message,
+  PeerClosedConnectionException,
   TextMessage,
   ValidUpgrade,
   WebSocketRequest
@@ -14,6 +15,8 @@ import org.apache.pekko.http.scaladsl.model.{HttpRequest, StatusCodes}
 import org.apache.pekko.stream.scaladsl.{Flow, Keep, Sink, Source}
 import org.apache.pekko.util.ByteString
 
+import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.concurrent.Future
 
 /** Outcome of a WebSocket exchange performed by the server test suites
@@ -21,8 +24,15 @@ import scala.concurrent.Future
   * @param status      Status code of the opening handshake response
   * @param subprotocol Subprotocol selected by the server, if any (as seen by the client)
   * @param replies     Messages received from the server (empty if the handshake failed)
+  * @param closeCode   Status code of the closing handshake, if the server closed the
+  *                    connection with an error status code
   */
-case class WebSocketExchange(status: Int, subprotocol: Option[String], replies: Seq[Message])
+case class WebSocketExchange(
+    status: Int,
+    subprotocol: Option[String],
+    replies: Seq[Message],
+    closeCode: Option[Int] = None
+)
 
 trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
 
@@ -35,6 +45,14 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       select: A => B,
       reply: (A, C) => S
   )(runTests: Int => Unit): Unit
+
+  /** Status code of the closing handshake when a message sent by the client can not be
+    * decoded, or `None` if the server closes the connection normally
+    */
+  def invalidMessageCloseCode: Option[Int]
+
+  /** The errors passed to `handleWebSocketMessageDecodingError` so far */
+  def webSocketMessageDecodingErrors(): Seq[String]
 
   /** Serves a WebSocket `endpoint` whose opening handshake response carries no information */
   def serveWebSocketEndpoint[A, C, S](
@@ -54,6 +72,8 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       subprotocols: Seq[String] = Nil,
       headers: Seq[(String, String)] = Nil
   ): Future[WebSocketExchange] = {
+    // Keep the received messages if the server closes the connection with an error
+    val received = new ConcurrentLinkedQueue[Message]()
     val receive =
       Flow[Message]
         .mapAsync(1) {
@@ -61,7 +81,7 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
           case binary: BinaryMessage => binary.toStrict(patienceConfig.timeout)
         }
         .take(expectedReplies.toLong)
-        .toMat(Sink.seq)(Keep.right)
+        .toMat(Sink.foreach { (message: Message) => received.add(message); () })(Keep.right)
     // Keep the connection open after the messages have been sent, until the replies are received
     val send = Source(messages.toList).concat(Source.maybe[Message])
     val (upgrade, replies) =
@@ -75,7 +95,17 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       )
     upgrade.flatMap {
       case ValidUpgrade(response, subprotocol) =>
-        replies.map(WebSocketExchange(response.status.intValue(), subprotocol, _))
+        replies
+          .map(_ => Option.empty[Int])
+          .recover { case closed: PeerClosedConnectionException => Some(closed.closeCode) }
+          .map { closeCode =>
+            WebSocketExchange(
+              response.status.intValue(),
+              subprotocol,
+              received.toArray(Array.empty[Message]).toList,
+              closeCode
+            )
+          }
       case InvalidUpgradeResponse(response, _) =>
         response.discardEntityBytes()
         Future.successful(WebSocketExchange(response.status.intValue(), None, Nil))
@@ -187,6 +217,8 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
           )
           whenReady(result) { result =>
             text(result.replies) shouldEqual Seq("2")
+            result.closeCode shouldEqual invalidMessageCloseCode
+            webSocketMessageDecodingErrors() should contain("Invalid integer: one")
             ()
           }
       }

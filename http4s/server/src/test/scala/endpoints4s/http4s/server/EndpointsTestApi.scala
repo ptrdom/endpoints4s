@@ -1,7 +1,9 @@
 package endpoints4s.http4s.server
 
 import cats.effect.{IO, Sync}
-import endpoints4s.algebra
+import endpoints4s.{Invalid, algebra}
+
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class EndpointsTestApi
     extends Endpoints[IO]
@@ -26,4 +28,9 @@ class EndpointsTestApi
   def noopAssetContent: fs2.Stream[Effect, Byte] = fs2.Stream.empty
 
   def notFoundAssetResponse: AssetResponse = AssetResponse.NotFound
+
+  val webSocketMessageDecodingErrors = new ConcurrentLinkedQueue[String]()
+
+  override def handleWebSocketMessageDecodingError(invalid: Invalid): IO[Unit] =
+    IO(invalid.errors.foreach(webSocketMessageDecodingErrors.add))
 }

@@ -32,6 +32,11 @@ class ServerInterpreterTest
 
   val serverApi = new EndpointsTestApi
 
+  def invalidMessageCloseCode: Option[Int] = Some(1007)
+
+  def webSocketMessageDecodingErrors(): Seq[String] =
+    serverApi.webSocketMessageDecodingErrors.toArray(Array.empty[String]).toList
+
   def decodeUrl[A](url: serverApi.Url[A])(rawValue: String): DecodedUrl[A] = {
     val uri =
       Uri.fromString(rawValue).getOrElse(sys.error(s"Illegal URI: $rawValue"))

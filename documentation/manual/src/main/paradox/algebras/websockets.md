@@ -106,6 +106,13 @@ Server interpreters implement endpoints whose opening handshake response carries
 information with `implementedBy`, and the other endpoints with `implementedWithHandshake`,
 which also returns the information carried by the opening handshake response.
 
+When a message sent by the client can not be decoded, server interpreters call
+`handleWebSocketMessageDecodingError` (which does nothing by default, override it to log the
+errors), and complete the stream of messages received by the implementation of the endpoint.
+The http4s server then closes the connection with the status code 1007 (invalid data). The
+Pekko HTTP server closes it with the status code 1000 (normal closure), because Pekko HTTP
+does not let WebSocket handlers choose the status code.
+
 The sttp client backends based on `java.net.http.HttpClient` do not expose the headers of the
 opening handshake response, so the selected subprotocol is always decoded from `None` with
 these backends.

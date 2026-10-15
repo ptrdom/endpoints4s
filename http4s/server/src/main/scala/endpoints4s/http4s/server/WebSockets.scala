@@ -3,12 +3,15 @@ package endpoints4s.http4s.server
 import cats.implicits._
 import endpoints4s.algebra.Documentation
 import endpoints4s.{Invalid, PartialInvariantFunctor, Tupler, Valid, Validated, algebra}
-import fs2.Pipe
+import cats.effect.kernel.Deferred
+import fs2.{Pipe, Stream}
 import org.http4s.{Header, Headers}
 import org.http4s.server.websocket.WebSocketBuilder2
 import org.http4s.websocket.WebSocketFrame
 import org.typelevel.ci._
 import scodec.bits.ByteVector
+
+import java.nio.charset.StandardCharsets
 
 import scala.annotation.implicitNotFound
 import scala.util.control.NonFatal
@@ -60,11 +63,22 @@ object EmptyWebSocketHandshakeResponse {
   * information.
   *
   * The connection is closed when the pipe completes or fails. If a message sent by the
-  * client can not be decoded, the stream of messages received by the pipe is completed.
+  * client can not be decoded, [[handleWebSocketMessageDecodingError]] is called, the stream of
+  * messages received by the pipe is completed, and the connection is closed with the status
+  * code 1007 (invalid data) once the pipe completes.
   *
   * @group interpreters
   */
 trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
+
+  /** Called when a message sent by the client can not be decoded, before the stream of
+    * messages received by the implementation of the endpoint is completed. Once the
+    * implementation has completed its stream of messages, the connection is closed with the
+    * status code 1007 (invalid data).
+    *
+    * Does nothing by default. Override it to, e.g., log the errors.
+    */
+  def handleWebSocketMessageDecodingError(invalid: Invalid): Effect[Unit] = Effect.unit
 
   /** Route of a WebSocket endpoint, which needs the `WebSocketBuilder2` provided by the
     * server backend (e.g., by `BlazeServerBuilder.withHttpWebSocketApp`)
@@ -312,13 +326,37 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
 
     private def framesPipe(pipe: Pipe[Effect, C, S]): Pipe[Effect, WebSocketFrame, WebSocketFrame] =
       frames =>
-        frames
-          .through(defragment)
-          .map(clientMessage.decode)
-          .takeWhile(_.isInstanceOf[Valid[_]])
-          .collect { case Valid(c) => c }
-          .through(pipe)
-          .map(serverMessage.encode)
+        Stream.eval(Deferred[Effect, Invalid]).flatMap { decodingError =>
+          val messages =
+            frames
+              .through(defragment)
+              .map(clientMessage.decode)
+              .evalTap {
+                case invalid: Invalid =>
+                  handleWebSocketMessageDecodingError(invalid) >>
+                    decodingError.complete(invalid).void
+                case _ => Effect.unit
+              }
+              .takeWhile(_.isInstanceOf[Valid[_]])
+              .collect { case Valid(c) => c }
+          // Once the implementation has completed its stream of messages, close the connection
+          // with the status code 1007 (invalid data) if a message could not be decoded
+          messages.through(pipe).map(serverMessage.encode) ++
+            Stream.eval(decodingError.tryGet).flatMap {
+              case Some(invalid) => Stream.emits(invalidDataCloseFrame(invalid).toList)
+              case None          => Stream.empty
+            }
+        }
+  }
+
+  private def invalidDataCloseFrame(invalid: Invalid): Option[WebSocketFrame] = {
+    // The reason of a close frame can not be longer than 123 bytes
+    val reason =
+      invalid.errors.mkString(". ").foldLeft("") { (reason, char) =>
+        val longer = reason + char
+        if (longer.getBytes(StandardCharsets.UTF_8).length <= 123) longer else reason
+      }
+    WebSocketFrame.Close(1007, reason).toOption
   }
 
   /** Reassembles fragmented messages, and drops control frames */

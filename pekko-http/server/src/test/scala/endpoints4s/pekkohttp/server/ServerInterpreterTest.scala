@@ -30,6 +30,12 @@ class ServerInterpreterTest
 
   val serverApi = new EndpointsCodecsTestApi
 
+  // Pekko HTTP can not close the connection with the status code 1007
+  def invalidMessageCloseCode: Option[Int] = None
+
+  def webSocketMessageDecodingErrors(): Seq[String] =
+    serverApi.webSocketMessageDecodingErrors.toArray(Array.empty[String]).toList
+
   def serveRoute(route: Route)(runTests: Int => Unit): Unit = {
     val port = {
       val socket = new ServerSocket(0)

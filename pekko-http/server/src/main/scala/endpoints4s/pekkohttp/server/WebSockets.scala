@@ -52,11 +52,23 @@ object EmptyWebSocketHandshakeResponse {
   * }}}
   *
   * The connection is closed when the flow completes or fails. If a message sent by the
-  * client can not be decoded, the stream of messages received by the flow is completed.
+  * client can not be decoded, [[handleWebSocketMessageDecodingError]] is called, and the stream of
+  * messages received by the flow is completed.
   *
   * @group interpreters
   */
 trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
+
+  /** Called when a message sent by the client can not be decoded, before the stream of
+    * messages received by the implementation of the endpoint is completed.
+    *
+    * Does nothing by default. Override it to, e.g., log the errors.
+    *
+    * @note The connection is then closed with the status code 1000 (normal closure) when the
+    *       implementation completes its stream of messages: Pekko HTTP does not let WebSocket
+    *       handlers close the connection with the status code 1007 (invalid data).
+    */
+  def handleWebSocketMessageDecodingError(invalid: Invalid): Unit = ()
 
   /** Decodes values of type `A` from strict messages (`TextMessage.Strict` or
     * `BinaryMessage.Strict`), and encodes them into messages.
@@ -269,7 +281,14 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     )(implicit materializer: Materializer): Flow[Message, Message, Any] =
       Flow[Message]
         .mapAsync(1)(toStrict)
-        .map(clientMessage.decode)
+        .map { message =>
+          val decoded = clientMessage.decode(message)
+          decoded match {
+            case invalid: Invalid => handleWebSocketMessageDecodingError(invalid)
+            case _                => ()
+          }
+          decoded
+        }
         .takeWhile(_.isInstanceOf[Valid[_]])
         .collect { case Valid(c) => c }
         .via(flow)
