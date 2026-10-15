@@ -14,6 +14,7 @@ import endpoints4s.algebra.server.{
 }
 import org.http4s.server.Router
 import org.http4s.server.websocket.WebSocketBuilder2
+import org.apache.pekko.http.scaladsl.model.ws.TextMessage
 import org.http4s.{HttpApp, HttpRoutes, Uri}
 import org.http4s.blaze.server.BlazeServerBuilder
 import endpoints4s.algebra.server.AssetsTestSuite
@@ -88,7 +89,7 @@ class ServerInterpreterTest
       (select(a), pipe)
     }
     serveHttpWebSocketApp(webSocketBuilder =>
-      HttpRoutes.of[IO](serverApi.routesFromEndpoints(route(webSocketBuilder))).orNotFound
+      HttpRoutes.of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route)).orNotFound
     )(runTests)
   }
 
@@ -106,5 +107,32 @@ class ServerInterpreterTest
         .bindHttp(port, "localhost")
         .withHttpWebSocketApp(httpWebSocketApp)
     server.resource.use(_ => IO(runTests(port))).unsafeRunSync()
+  }
+
+  "webSocketRoutesFromEndpoints" should {
+    "combine WebSocket routes with the routes of other endpoints" in {
+      val echo = serverApi.echoWebSocket.implementedBy(_ => identity)
+      val greeting = serverApi.greetingWebSocket.implementedBy(name => _.map(m => s"$m, $name!"))
+      val http = serverApi.smokeEndpoint.implementedBy(_ => "ok")
+      serveHttpWebSocketApp(webSocketBuilder =>
+        HttpRoutes
+          .of[IO](
+            serverApi.routesFromEndpoints(
+              http,
+              serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(echo, greeting)
+            )
+          )
+          .orNotFound
+      ) { port =>
+        val echoed = exchange(s"ws://localhost:$port/ws/echo", Seq(TextMessage("foo")), 1)
+        val greeted =
+          exchange(s"ws://localhost:$port/ws/greeting?name=Bob", Seq(TextMessage("Hi")), 1)
+        whenReady(echoed.zip(greeted)) { case (echoed, greeted) =>
+          text(echoed.replies) shouldEqual Seq("foo")
+          text(greeted.replies) shouldEqual Seq("Hi, Bob!")
+          ()
+        }
+      }
+    }
   }
 }

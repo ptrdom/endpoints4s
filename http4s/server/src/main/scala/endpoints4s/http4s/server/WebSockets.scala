@@ -36,14 +36,20 @@ object EmptyWebSocketHandshakeResponse {
   * WebSocket endpoints are implemented by a `Pipe` that transforms the messages sent by the
   * client into messages sent by the server. Since http4s WebSocket responses are built by a
   * `WebSocketBuilder2` provided by the server backend, implementing a WebSocket endpoint returns
-  * a function that takes a `WebSocketBuilder2` and returns a route:
+  * a [[WebSocketRoute]] (a function that takes a `WebSocketBuilder2` and returns a route).
+  * [[webSocketRoutesFromEndpoints]] turns several of them into a route, which can be combined
+  * with the routes of the other endpoints:
   *
   * {{{
   *   BlazeServerBuilder[IO]
   *     .withHttpWebSocketApp { webSocketBuilder =>
   *       HttpRoutes.of(
   *         routesFromEndpoints(
-  *           chat.implementedBy(room => _.map(message => s"[$room] $message"))(webSocketBuilder)
+  *           someEndpoint.implementedBy(...),
+  *           webSocketRoutesFromEndpoints(webSocketBuilder)(
+  *             chat.implementedBy(room => _.map(message => s"[$room] $message")),
+  *             notifications.implementedBy(...)
+  *           )
   *         )
   *       ).orNotFound
   *     }
@@ -59,6 +65,22 @@ object EmptyWebSocketHandshakeResponse {
   * @group interpreters
   */
 trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
+
+  /** Route of a WebSocket endpoint, which needs the `WebSocketBuilder2` provided by the
+    * server backend (e.g., by `BlazeServerBuilder.withHttpWebSocketApp`)
+    */
+  type WebSocketRoute = WebSocketBuilder2[Effect] => Http4sRoute
+
+  /** Builds a route that handles all the given WebSocket `routes`, given the
+    * `WebSocketBuilder2` provided by the server backend.
+    *
+    * The resulting route can be combined with the routes of other endpoints with
+    * `routesFromEndpoints`.
+    */
+  def webSocketRoutesFromEndpoints(
+      webSocketBuilder: WebSocketBuilder2[Effect]
+  )(routes: WebSocketRoute*): Http4sRoute =
+    routesFromEndpoints(routes.map(_(webSocketBuilder)): _*)
 
   /** Decodes values of type `A` from complete (non-fragmented) `Text` or `Binary` frames, and
     * encodes them into frames.
@@ -218,7 +240,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         implementation: A => Pipe[Effect, C, S]
     )(implicit
         empty: EmptyWebSocketHandshakeResponse[B]
-    ): WebSocketBuilder2[Effect] => Http4sRoute =
+    ): WebSocketRoute =
       implementedWithHandshake(a => (empty.value, implementation(a)))
 
     /** @return A function that builds a route for this endpoint, given the
@@ -232,7 +254,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         implementation: A => Effect[Pipe[Effect, C, S]]
     )(implicit
         empty: EmptyWebSocketHandshakeResponse[B]
-    ): WebSocketBuilder2[Effect] => Http4sRoute =
+    ): WebSocketRoute =
       implementedWithHandshakeEffect(implementation(_).map(pipe => (empty.value, pipe)))
 
     /** @return A function that builds a route for this endpoint, given the
@@ -244,7 +266,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       */
     def implementedWithHandshake(
         implementation: A => (B, Pipe[Effect, C, S])
-    ): WebSocketBuilder2[Effect] => Http4sRoute =
+    ): WebSocketRoute =
       implementedWithHandshakeEffect(implementation(_).pure[Effect])
 
     /** @return A function that builds a route for this endpoint, given the
@@ -257,7 +279,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       */
     def implementedWithHandshakeEffect(
         implementation: A => Effect[(B, Pipe[Effect, C, S])]
-    ): WebSocketBuilder2[Effect] => Http4sRoute = webSocketBuilder => {
+    ): WebSocketRoute = webSocketBuilder => {
       val handler = { (http4sRequest: Http4sRequest) =>
         try {
           request.request

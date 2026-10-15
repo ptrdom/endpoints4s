@@ -95,7 +95,7 @@ browsers, define them in a trait that only extends `WebSockets`.
 | Interpreter | `WebSockets` | `WebSocketsWithHandshakeHeaders` | Messages are handled by |
 |---|---|---|---|
 | Pekko HTTP server | ✓ | ✓ | a `Flow[C, S, Any]` |
-| http4s server | ✓ | ✓ | a `Pipe[F, C, S]` (requires a `WebSocketBuilder2`) |
+| http4s server | ✓ | ✓ | a `Pipe[F, C, S]` (routes are built with `webSocketRoutesFromEndpoints`, given a `WebSocketBuilder2`) |
 | Pekko HTTP client | ✓ | ✓ | a `Flow[S, C, M]` |
 | http4s client | ✓ | ✓ (JVM only) | a `Resource` of `WebSocketConnection` |
 | sttp client | ✓ | ✓ | a function of `WebSocketConnection` |
