@@ -124,12 +124,17 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
         endpointDocs
       ) {
 
-    override def withSecurityRequirements(
-        securityRequirements: SecurityRequirement*
+    // Keep the messages when the endpoint is transformed (e.g., by `withSecurityRequirements`
+    // or `mapEndpointDocs`)
+    override def copy(
+        request: DocumentedRequest,
+        response: List[DocumentedResponse],
+        securityRequirements: Seq[SecurityRequirement],
+        docs: EndpointDocs
     ): DocumentedEndpoint =
       new DocumentedWebSocketEndpoint(
         request,
-        handshakeResponses,
+        response,
         securityRequirements,
         docs,
         clientMessage,

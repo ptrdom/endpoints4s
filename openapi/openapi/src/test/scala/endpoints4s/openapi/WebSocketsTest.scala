@@ -116,5 +116,19 @@ class WebSocketsTest extends AnyWordSpec {
         secured.item.operations("get").extensions.contains("x-websocket")
       )
     }
+
+    "keep the extension and the message schemas when the endpoint is transformed" in {
+      val documented = WebSocketsDocs.mapEndpointDocs(
+        WebSocketsDocs.mapEndpointRequest[Unit, Unit, Unit](
+          WebSocketsDocs.jsonWebSocket,
+          request => request
+        ),
+        _.withSummary(Some("JSON WebSocket"))
+      )
+      val operation = documented.item.operations("get")
+      assert(operation.summary == Some("JSON WebSocket"))
+      assert(operation.extensions.contains("x-websocket"))
+      assert(documented.additionalSchemas.nonEmpty)
+    }
   }
 }
