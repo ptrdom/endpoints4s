@@ -9,7 +9,9 @@ val algebra =
     .settings(
       publishSettings,
       `scala 2.12 to dotty`,
-      name := "algebra"
+      name := "algebra",
+      // New APIs (WebSockets)
+      versionPolicyIntention := Compatibility.BinaryCompatible
     )
     .dependsOnLocalCrossProjectsWithNative("json-schema")
     .configurePlatforms(JSPlatform, NativePlatform)(_.disablePlugins(ScoverageSbtPlugin))
@@ -26,7 +28,8 @@ val `algebra-testkit` =
       publishSettings,
       `scala 2.12 to dotty`,
       name := "algebra-testkit",
-      //versionPolicyIntention := Compatibility.None,
+      // New APIs (WebSockets)
+      versionPolicyIntention := Compatibility.BinaryCompatible,
       libraryDependencies ++= Seq(
         "org.apache.pekko" %% "pekko-http" % pekkoHttpVersion,
         "org.apache.pekko" %% "pekko-actor" % pekkoActorVersion,

@@ -16,7 +16,8 @@ lazy val openapi =
       publishSettings,
       `scala 2.12 to dotty`,
       name := "openapi",
-      // versionPolicyIntention := Compatibility.None,
+      // New APIs (WebSockets)
+      versionPolicyIntention := Compatibility.BinaryCompatible,
       (Compile / boilerplateSource) := (Compile / baseDirectory).value / ".." / "src" / "main" / "boilerplate",
       libraryDependencies += "com.lihaoyi" %%% "ujson" % ujsonVersion,
     )

@@ -19,7 +19,8 @@ val `http4s-server` =
       publishSettings,
       `scala 2.12 to dotty`,
       name := "http4s-server",
-      // versionPolicyIntention := Compatibility.None,
+      // New APIs (WebSockets)
+      versionPolicyIntention := Compatibility.BinaryCompatible,
       libraryDependencies ++= Seq(
         "org.http4s" %% "http4s-core" % http4sVersion,
         "org.http4s" %% "http4s-dsl" % http4sVersion,
