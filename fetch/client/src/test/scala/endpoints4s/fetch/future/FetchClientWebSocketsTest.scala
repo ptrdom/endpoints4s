@@ -81,4 +81,17 @@ class FetchClientWebSocketsTest
   }
   webSocketsTestSuite()
   jsonWebSocketsTestSuite()
+
+  // Operations that are specific to this interpreter
+  "Fetch WebSocket connections" should {
+
+    "resolve URLs against the location of the page, if any" in {
+      WebSockets.webSocketUrl("http://example.com/ws/echo", None) shouldEqual
+        "ws://example.com/ws/echo"
+      WebSockets.webSocketUrl("/ws/echo?name=a", Some("https://example.com/app/")) shouldEqual
+        "wss://example.com/ws/echo?name=a"
+      WebSockets.webSocketUrl("ws/echo", Some("http://example.com/app/")) shouldEqual
+        "ws://example.com/app/ws/echo"
+    }
+  }
 }

@@ -242,7 +242,8 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     /** Opens a connection to this WebSocket endpoint.
       *
       * Web browsers throw a `SyntaxError` if the offered subprotocols are not distinct HTTP
-      * tokens.
+      * tokens. Relative URLs are resolved against the location of the current page, so outside
+      * of web browsers (e.g., in Node.js) the base URI of the settings must be absolute.
       *
       * @param a       Information carried by the opening handshake request
       * @param handler Handles the events of the connection
@@ -289,16 +290,12 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
       connection
     }
 
-    // Uses the `ws` or `wss` scheme (older browsers do not accept `http` or `https`)
     private def webSocketUrl(url: String): String = {
-      val location = js.Dynamic.global.location.href.asInstanceOf[String]
-      val absoluteUrl = new dom.URL(settings.baseUri.getOrElse("") + url, location)
-      absoluteUrl.protocol match {
-        case "http:"  => absoluteUrl.protocol = "ws:"
-        case "https:" => absoluteUrl.protocol = "wss:"
-        case _        => ()
-      }
-      absoluteUrl.href
+      // There is no `location` outside of web browsers (e.g., in Node.js)
+      val location =
+        if (js.typeOf(js.Dynamic.global.location) == "undefined") None
+        else Some(js.Dynamic.global.location.href.asInstanceOf[String])
+      WebSockets.webSocketUrl(settings.baseUri.getOrElse("") + url, location)
     }
   }
 
@@ -311,6 +308,28 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
   ): WebSocketEndpoint[A, B, C, S] =
     new WebSocketEndpoint(request, response, clientMessage, serverMessage)
 
+}
+
+object WebSockets {
+
+  /** Resolves the URL of a WebSocket endpoint, and uses the `ws` or `wss` scheme (older
+    * browsers do not accept `http` or `https`).
+    *
+    * @param url      URL of the endpoint, which must be absolute if there is no `location`
+    * @param location URL of the current page, against which relative URLs are resolved
+    */
+  private[fetch] def webSocketUrl(url: String, location: Option[String]): String = {
+    val absoluteUrl = location match {
+      case Some(base) => new dom.URL(url, base)
+      case None       => new dom.URL(url)
+    }
+    absoluteUrl.protocol match {
+      case "http:"  => absoluteUrl.protocol = "ws:"
+      case "https:" => absoluteUrl.protocol = "wss:"
+      case _        => ()
+    }
+    absoluteUrl.href
+  }
 }
 
 /** Interpreter for the [[algebra.JsonWebSocketMessages]] algebra in the [[endpoints4s.fetch]] family.
