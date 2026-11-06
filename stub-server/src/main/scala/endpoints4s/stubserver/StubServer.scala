@@ -306,7 +306,7 @@ object StubServer extends App {
         if uri.toRelative == Uri(
           "/text"
         ) && requestEntity.contentType == ContentTypes.`text/plain(UTF-8)` =>
-      HttpResponse(entity = "OekraÃ¯ene")
+      HttpResponse(entity = "Oekraïene")
     case HttpRequest(
           POST,
           uri,
