@@ -17,7 +17,20 @@ import scala.util.Try
   *  - `tokenWebSocket` replies to each message `m` with `s"$token:$m"`,
   *  - `guardedWebSocket` rejects the opening handshake with a `Forbidden` response with the
   *    header `X-Rejection-Reason: Invalid token` unless the token is `secret`, and replies to
-  *    each message with the same message.
+  *    each message with the same message,
+  *  - `guardedWithBodyWebSocket` rejects the opening handshake with a `Forbidden` response
+  *    whose body is `Invalid token` unless the token is `secret`, and replies to each message
+  *    with the same message,
+  *  - `guardedSubprotocolWebSocket` and `nestedGuardedWebSocket` reject the opening handshake
+  *    with an `Unauthorized` response if the token is `anonymous`, and with a `Forbidden`
+  *    response with the header `X-Rejection-Reason: Invalid token` unless the token is
+  *    `secret`. Otherwise, they select the last subprotocol offered by the client (if any), and
+  *    reply to each message with the same message,
+  *  - `fragmentedWebSocket` and `binaryFragmentedWebSocket` reply to each message with the
+  *    same message, split into several frames (one per character or byte),
+  *  - `invalidMessageWebSocket` fails to decode every message, with an error longer than the
+  *    reason of a close frame can be,
+  *  - `webSocketsHttpEndpoint` is a regular endpoint, which replies `ok`.
   */
 trait WebSocketsTestApi extends algebra.Endpoints with algebra.WebSockets {
 
@@ -101,6 +114,78 @@ trait WebSocketsTestApi extends algebra.Endpoints with algebra.WebSockets {
       textWebSocketMessage,
       textWebSocketMessage
     )
+
+  val guardedWithBodyWebSocket: WebSocketEndpoint[String, Either[String, Unit], String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "guarded-with-body" /? qs[String]("token")),
+      webSocketHandshakeResponse.orRejection(response(Forbidden, textResponse)),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
+
+  /** Rejections combined with `orElse`, along with a selected subprotocol */
+  val guardedSubprotocolWebSocket: WebSocketEndpoint[
+    (String, Seq[String]),
+    Either[Either[String, Unit], Option[String]],
+    String,
+    String
+  ] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "guarded-alternatives" /? qs[String]("token"))
+        .addSubprotocols(offeredSubprotocols()),
+      webSocketHandshakeResponse
+        .addSubprotocol(selectedSubprotocol())
+        .orRejection(
+          response(Forbidden, emptyResponse, headers = responseHeader("X-Rejection-Reason"))
+            .orElse(response(Unauthorized, emptyResponse))
+        ),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
+
+  /** Rejections added by successive applications of `orRejection` */
+  val nestedGuardedWebSocket
+      : WebSocketEndpoint[String, Either[String, Either[Unit, Unit]], String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "guarded-alternatives" /? qs[String]("token")),
+      webSocketHandshakeResponse
+        .orRejection(response(Unauthorized, emptyResponse))
+        .orRejection(
+          response(Forbidden, emptyResponse, headers = responseHeader("X-Rejection-Reason"))
+        ),
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
+
+  val fragmentedWebSocket: WebSocketEndpoint[Unit, Unit, String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "fragmented"),
+      webSocketHandshakeResponse,
+      textWebSocketMessage,
+      textWebSocketMessage
+    )
+
+  val binaryFragmentedWebSocket: WebSocketEndpoint[Unit, Unit, Array[Byte], Array[Byte]] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "binary-fragmented"),
+      webSocketHandshakeResponse,
+      binaryWebSocketMessage,
+      binaryWebSocketMessage
+    )
+
+  /** Decoding error of the messages sent to `invalidMessageWebSocket` (200 bytes long) */
+  lazy val longDecodingError: String = "é" * 100
+
+  val invalidMessageWebSocket: WebSocketEndpoint[Unit, Unit, String, String] =
+    webSocketEndpoint(
+      webSocketHandshakeRequest(path / "ws" / "invalid"),
+      webSocketHandshakeResponse,
+      textWebSocketMessage.xmapPartial[String](_ => Invalid(longDecodingError))(identity),
+      textWebSocketMessage
+    )
+
+  val webSocketsHttpEndpoint: Endpoint[Unit, String] =
+    endpoint(get(path / "ws-http"), ok(textResponse))
 }
 
 /** WebSocket endpoints whose opening handshake carries headers.

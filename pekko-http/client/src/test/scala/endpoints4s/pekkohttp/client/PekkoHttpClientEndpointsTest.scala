@@ -95,6 +95,9 @@ class PekkoHttpClientEndpointsTest
     endpoint(Source.fromIterator(() => req.iterator))
 
   override def decodesHandshakeRejections: Boolean = true
+  override def exchangeDecodesHandshakeRejections: Boolean = true
+  // Pekko HTTP does not expose the body of the response of a rejected opening handshake
+  override def decodesHandshakeRejectionBodies: Boolean = false
 
   def isHandshakeFailure(error: Throwable): Boolean =
     error.isInstanceOf[WebSocketHandshakeException]

@@ -9,7 +9,6 @@ import org.apache.pekko.http.scaladsl.model.{
   Uri,
   StatusCodes => Pekko
 }
-import org.apache.pekko.http.scaladsl.model.ws.TextMessage
 import org.apache.pekko.http.scaladsl.server.{Directives, Route, RouteConcatenation}
 import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
 import org.apache.pekko.stream.scaladsl.{Flow, Source}
@@ -105,6 +104,62 @@ class ServerInterpreterTest
     serveRoute(
       endpoint.implementedWithRejection(a => accept(a).map(b => (b, Flow[C].map(reply(a, _)))))
     )(runTests)
+
+  def serveWebSocketEndpointAsync[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      endpoint.implementedByAsync(a => Future(Flow[C].map(reply(a, _)))(executionContext))
+    )(runTests)
+
+  def serveWebSocketEndpointWithHandshakeAsync[A, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
+      select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      endpoint.implementedWithHandshakeAsync(a =>
+        Future((select(a), Flow[C].map(reply(a, _))))(executionContext)
+      )
+    )(runTests)
+
+  def serveRejectableWebSocketEndpointAsync[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      endpoint.implementedWithRejectionAsync(a =>
+        Future(accept(a).map(b => (b, Flow[C].map(reply(a, _)))))(executionContext)
+      )
+    )(runTests)
+
+  def serveWebSocketEndpointWithRequestHeader[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      headerName: String,
+      reply: (A, Option[String], C) => S
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      Directives.extractRequest { request =>
+        val value = request.headers.find(_.is(headerName.toLowerCase)).map(_.value())
+        endpoint.implementedBy(a => Flow[C].map(reply(a, value, _)))
+      }
+    )(runTests)
+
+  def serveWebSocketAndHttpEndpoints[A, C, S, Req, Resp](
+      webSocketEndpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S,
+      httpEndpoint: serverApi.Endpoint[Req, Resp],
+      httpImplementation: Req => Resp
+  )(runTests: Int => Unit): Unit =
+    serveRoute(
+      Directives.concat(
+        webSocketEndpoint.implementedBy(a => Flow[C].map(reply(a, _))),
+        httpEndpoint.implementedBy(httpImplementation)
+      )
+    )(runTests)
+
   def decodeUrl[A](url: serverApi.Url[A])(rawValue: String): DecodedUrl[A] = {
     import java.io._
 
@@ -157,27 +212,11 @@ class ServerInterpreterTest
     }
   }
 
-  "WebSocket routes" should {
-    "give access to the opening handshake request with extractRequest" in {
-      val route =
-        Directives.extractRequest { request =>
-          val origin = request.headers.find(_.is("origin")).map(_.value())
-          serverApi.echoWebSocket.implementedBy(_ =>
-            Flow[String].map(m => s"$m from ${origin.getOrElse("?")}")
-          )
-        }
-      serveRoute(route) { port =>
-        val result = exchange(
-          s"ws://localhost:$port/ws/echo",
-          Seq(TextMessage("foo")),
-          1,
-          headers = Seq("Origin" -> "https://example.com")
-        )
-        whenReady(result) { result =>
-          text(result.replies) shouldEqual Seq("foo from https://example.com")
-          ()
-        }
-      }
+  // Compile-time checks, which the server test suite can not express
+  "WebSocket endpoints" should {
+    "be implemented with implementedBy only if their opening handshake response carries no information" in {
+      assertCompiles("serverApi.echoWebSocket.implementedBy(_ => Flow[String])")
+      assertTypeError("serverApi.subprotocolWebSocket.implementedBy(_ => Flow[String])")
     }
   }
 }

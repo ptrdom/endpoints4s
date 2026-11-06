@@ -46,19 +46,45 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
   /** Whether the client can read the headers of the opening handshake response */
   def exposesHandshakeResponseHeaders: Boolean = true
 
-  /** Whether the client decodes the rejections of the opening handshake (otherwise, it fails
-    * the connection)
+  /** Whether the client decodes the rejections of the opening handshake with
+    * [[exchangeOrRejection]] (otherwise, it fails the connection)
     */
   def decodesHandshakeRejections: Boolean = false
 
-  /** Opens a connection to the WebSocket `endpoint`, and returns the rejection of the opening
-    * handshake, if any
+  /** Whether [[exchange]] decodes the rejections of the opening handshake (otherwise, it fails
+    * the connection, and only [[exchangeOrRejection]] decodes them, if
+    * [[decodesHandshakeRejections]])
     */
-  def handshakeRejection[A, R, B, C, S](
+  def exchangeDecodesHandshakeRejections: Boolean = false
+
+  /** Whether the client decodes the body of the rejections of the opening handshake
+    * (otherwise, it decodes them from an empty body)
+    */
+  def decodesHandshakeRejectionBodies: Boolean = true
+
+  /** Whether the client decodes the rejections added by an inner `orRejection` (otherwise, it
+    * fails the connection)
+    */
+  def decodesNestedHandshakeRejections: Boolean = true
+
+  /** Opens a connection to the WebSocket `endpoint` with the client interpreter operation
+    * dedicated to endpoints that can be rejected, and returns either the rejection of the
+    * opening handshake, or the outcome of the exchange (see [[exchange]])
+    */
+  def exchangeOrRejection[A, R, B, C, S](
       endpoint: client.WebSocketEndpoint[A, Either[R, B], C, S],
-      a: A
-  ): Future[Option[R]] =
-    exchange(endpoint, a, Nil, 0).map(_.handshake.left.toOption)
+      a: A,
+      messages: Seq[C],
+      expectedReplies: Int
+  ): Future[Either[R, WebSocketExchange[B, S]]] = {
+    def accepted(result: WebSocketExchange[Either[R, B], S]) =
+      result.handshake.map(b => WebSocketExchange(b, result.replies))
+    // Find out whether the opening handshake is rejected before sending messages
+    exchange(endpoint, a, Nil, 0).flatMap { result =>
+      if (result.handshake.isLeft) Future.successful(accepted(result))
+      else exchange(endpoint, a, messages, expectedReplies).map(accepted)
+    }
+  }
 
   /** Whether `error` is the error reported by the client when the opening handshake fails */
   def isHandshakeFailure(error: Throwable): Boolean
@@ -157,15 +183,98 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ClientTestBase[T] {
         }
       }
 
-      if (decodesHandshakeRejections) {
-        "decode the rejection of the opening handshake" in {
-          handshakeRejection(client.guardedWebSocket, "wrong").map { rejection =>
-            rejection shouldEqual Some("Invalid token")
+      if (exchangeDecodesHandshakeRejections) {
+        "decode the rejection of the opening handshake when connecting" in {
+          exchange(client.guardedWebSocket, "wrong", Nil, 0).map { result =>
+            result.handshake shouldEqual Left("Invalid token")
           }
         }
       } else {
         "fail when the server rejects the opening handshake" in {
           failsWith(exchange(client.guardedWebSocket, "wrong", Seq("foo"), 1))(isHandshakeFailure)
+        }
+      }
+
+      if (decodesHandshakeRejections) {
+        "decode the rejection of the opening handshake" in {
+          for {
+            accepted <- exchangeOrRejection(client.guardedWebSocket, "secret", Seq("foo"), 1)
+            rejected <- exchangeOrRejection(client.guardedWebSocket, "wrong", Seq("foo"), 1)
+          } yield {
+            accepted.map(_.replies) shouldEqual Right(Seq("foo"))
+            rejected shouldEqual Left("Invalid token")
+          }
+        }
+
+        "decode the body of the rejection of the opening handshake" in {
+          exchangeOrRejection(client.guardedWithBodyWebSocket, "wrong", Nil, 0).map { rejected =>
+            rejected shouldEqual Left(if (decodesHandshakeRejectionBodies) "Invalid token" else "")
+          }
+        }
+
+        "decode rejections combined with orElse, or the selected subprotocol" in {
+          val endpoint = client.guardedSubprotocolWebSocket
+          for {
+            accepted <- exchangeOrRejection(endpoint, ("secret", Seq("b", "a")), Seq("foo"), 1)
+            unauthorized <- exchangeOrRejection(endpoint, ("anonymous", Nil), Nil, 0)
+            forbidden <- exchangeOrRejection(endpoint, ("wrong", Nil), Nil, 0)
+          } yield {
+            accepted.map(_.replies) shouldEqual Right(Seq("foo"))
+            accepted.map(_.handshake) shouldEqual
+              Right(if (exposesSelectedSubprotocol) Some("a") else None)
+            unauthorized shouldEqual Left(Right(()))
+            forbidden shouldEqual Left(Left("Invalid token"))
+          }
+        }
+
+        "decode the rejections added by successive orRejection" in {
+          val endpoint = client.nestedGuardedWebSocket
+          for {
+            accepted <- exchangeOrRejection(endpoint, "secret", Seq("foo"), 1)
+            forbidden <- exchangeOrRejection(endpoint, "wrong", Nil, 0)
+            _ <-
+              if (decodesNestedHandshakeRejections)
+                exchangeOrRejection(endpoint, "anonymous", Nil, 0).map { unauthorized =>
+                  unauthorized.map(_.handshake) shouldEqual Right(Left(()))
+                }
+              else
+                failsWith(exchangeOrRejection(endpoint, "anonymous", Nil, 0))(isHandshakeFailure)
+          } yield {
+            accepted.map(_.handshake) shouldEqual Right(Right(()))
+            forbidden shouldEqual Left("Invalid token")
+          }
+        }
+
+        "fail when the rejection of the opening handshake can not be decoded" in {
+          // The rejection requires a header that the server does not send
+          val invalidRejection = {
+            import client._
+            webSocketEndpoint(
+              webSocketHandshakeRequest(path / "ws" / "guarded" /? qs[String]("token")),
+              webSocketHandshakeResponse.orRejection(
+                response(Forbidden, emptyResponse, headers = responseHeader("X-Missing"))
+              ),
+              textWebSocketMessage,
+              textWebSocketMessage
+            )
+          }
+          failsWith(exchangeOrRejection(invalidRejection, "wrong", Nil, 0))(isHandshakeFailure)
+        }
+      } else {
+        "fail when the server rejects the opening handshake with rejections combined with orElse" in {
+          failsWith(
+            exchange(client.guardedSubprotocolWebSocket, ("anonymous", Nil), Seq("foo"), 1)
+          )(isHandshakeFailure)
+        }
+      }
+
+      "receive fragmented messages" in {
+        for {
+          text <- exchange(client.fragmentedWebSocket, (), Seq("foo", "bar"), 2)
+          binary <- exchange(client.binaryFragmentedWebSocket, (), Seq(Array[Byte](1, 2, 3)), 1)
+        } yield {
+          text.replies shouldEqual Seq("foo", "bar")
+          binary.replies.map(_.toList) shouldEqual Seq(List[Byte](1, 2, 3))
         }
       }
 

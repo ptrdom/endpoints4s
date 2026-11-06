@@ -15,8 +15,8 @@ import endpoints4s.algebra.server.{
 }
 import org.http4s.server.Router
 import org.http4s.server.websocket.WebSocketBuilder2
-import org.apache.pekko.http.scaladsl.model.ws.TextMessage
 import org.http4s.{HttpApp, HttpRoutes, Uri}
+import org.typelevel.ci.CIString
 import org.http4s.blaze.server.BlazeServerBuilder
 import endpoints4s.algebra.server.AssetsTestSuite
 import cats.effect.unsafe.implicits.global
@@ -90,28 +90,83 @@ class ServerInterpreterTest
       endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
       select: A => B,
       reply: (A, C) => S
-  )(runTests: Int => Unit): Unit = {
-    val route = endpoint.implementedWithHandshake { a =>
-      val pipe: fs2.Pipe[IO, C, S] = _.map(reply(a, _))
-      (select(a), pipe)
-    }
-    serveHttpWebSocketApp(webSocketBuilder =>
-      HttpRoutes.of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route)).orNotFound
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(
+      endpoint.implementedWithHandshake(a => (select(a), pipe(reply(a, _))))
     )(runTests)
-  }
+
   def serveRejectableWebSocketEndpoint[A, R, B, C, S](
       endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
       accept: A => Either[R, B],
       reply: (A, C) => S
-  )(runTests: Int => Unit): Unit = {
-    val route = endpoint.implementedWithRejection { a =>
-      val pipe: fs2.Pipe[IO, C, S] = _.map(reply(a, _))
-      accept(a).map(b => (b, pipe))
-    }
-    serveHttpWebSocketApp(webSocketBuilder =>
-      HttpRoutes.of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route)).orNotFound
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(
+      endpoint.implementedWithRejection(a => accept(a).map(b => (b, pipe(reply(a, _)))))
     )(runTests)
-  }
+
+  def serveWebSocketEndpointAsync[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(endpoint.implementedByEffect(a => IO(pipe(reply(a, _)))))(runTests)
+
+  def serveWebSocketEndpointWithHandshakeAsync[A, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
+      select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(
+      endpoint.implementedWithHandshakeEffect(a => IO((select(a), pipe(reply(a, _)))))
+    )(runTests)
+
+  def serveRejectableWebSocketEndpointAsync[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(
+      endpoint.implementedWithRejectionEffect(a => IO(accept(a).map(b => (b, pipe(reply(a, _))))))
+    )(runTests)
+
+  def serveWebSocketEndpointWithRequestHeader[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      headerName: String,
+      reply: (A, Option[String], C) => S
+  )(runTests: Int => Unit): Unit =
+    serveWebSocketRoutes(
+      serverApi.webSocketRouteWithRequest { request =>
+        val value = request.headers.get(CIString(headerName)).map(_.head.value)
+        endpoint.implementedBy(a => pipe(reply(a, value, _)))
+      }
+    )(runTests)
+
+  def serveWebSocketAndHttpEndpoints[A, C, S, Req, Resp](
+      webSocketEndpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S,
+      httpEndpoint: serverApi.Endpoint[Req, Resp],
+      httpImplementation: Req => Resp
+  )(runTests: Int => Unit): Unit =
+    serveHttpWebSocketApp(webSocketBuilder =>
+      HttpRoutes
+        .of[IO](
+          serverApi.routesFromEndpoints(
+            httpEndpoint.implementedBy(httpImplementation),
+            serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(
+              webSocketEndpoint.implementedBy(a => pipe(reply(a, _)))
+            )
+          )
+        )
+        .orNotFound
+    )(runTests)
+
+  private def pipe[C, S](reply: C => S): fs2.Pipe[IO, C, S] = _.map(reply)
+
+  private def serveWebSocketRoutes(routes: serverApi.WebSocketRoute*)(runTests: Int => Unit): Unit =
+    serveHttpWebSocketApp(webSocketBuilder =>
+      HttpRoutes
+        .of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(routes: _*))
+        .orNotFound
+    )(runTests)
 
   private def serveHttpWebSocketApp(
       httpWebSocketApp: WebSocketBuilder2[IO] => HttpApp[IO]
@@ -129,55 +184,11 @@ class ServerInterpreterTest
     server.resource.use(_ => IO(runTests(port))).unsafeRunSync()
   }
 
-  "webSocketRoutesFromEndpoints" should {
-    "combine WebSocket routes with the routes of other endpoints" in {
-      val echo = serverApi.echoWebSocket.implementedBy(_ => identity)
-      val greeting = serverApi.greetingWebSocket.implementedBy(name => _.map(m => s"$m, $name!"))
-      val http = serverApi.smokeEndpoint.implementedBy(_ => "ok")
-      serveHttpWebSocketApp(webSocketBuilder =>
-        HttpRoutes
-          .of[IO](
-            serverApi.routesFromEndpoints(
-              http,
-              serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(echo, greeting)
-            )
-          )
-          .orNotFound
-      ) { port =>
-        val echoed = exchange(s"ws://localhost:$port/ws/echo", Seq(TextMessage("foo")), 1)
-        val greeted =
-          exchange(s"ws://localhost:$port/ws/greeting?name=Bob", Seq(TextMessage("Hi")), 1)
-        whenReady(echoed.zip(greeted)) { case (echoed, greeted) =>
-          text(echoed.replies) shouldEqual Seq("foo")
-          text(greeted.replies) shouldEqual Seq("Hi, Bob!")
-          ()
-        }
-      }
-    }
-  }
-
-  "webSocketRouteWithRequest" should {
-    "give access to the opening handshake request" in {
-      val route = serverApi.webSocketRouteWithRequest { request =>
-        val origin = request.headers.get(org.typelevel.ci.CIString("Origin")).map(_.head.value)
-        serverApi.echoWebSocket.implementedBy(_ => _.map(m => s"$m from ${origin.getOrElse("?")}"))
-      }
-      serveHttpWebSocketApp(webSocketBuilder =>
-        HttpRoutes
-          .of[IO](serverApi.webSocketRoutesFromEndpoints(webSocketBuilder)(route))
-          .orNotFound
-      ) { port =>
-        val result = exchange(
-          s"ws://localhost:$port/ws/echo",
-          Seq(TextMessage("foo")),
-          1,
-          headers = Seq("Origin" -> "https://example.com")
-        )
-        whenReady(result) { result =>
-          text(result.replies) shouldEqual Seq("foo from https://example.com")
-          ()
-        }
-      }
+  // Compile-time checks, which the server test suite can not express
+  "WebSocket endpoints" should {
+    "be implemented with implementedBy only if their opening handshake response carries no information" in {
+      assertCompiles("serverApi.echoWebSocket.implementedBy(_ => identity)")
+      assertTypeError("serverApi.subprotocolWebSocket.implementedBy(_ => identity)")
     }
   }
 }

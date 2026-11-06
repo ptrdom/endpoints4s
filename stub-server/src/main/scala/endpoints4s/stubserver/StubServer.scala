@@ -577,6 +577,38 @@ object StubServer extends App {
             StatusCodes.Forbidden,
             List(RawHeader("X-Rejection-Reason", "Invalid token"))
           )
+      case "ws" :: "guarded-with-body" :: Nil =>
+        if (r.uri.query().get("token").contains("secret"))
+          upgrade.handleMessages(replyingWith(identity))
+        else HttpResponse(StatusCodes.Forbidden, entity = "Invalid token")
+      case "ws" :: "guarded-alternatives" :: Nil =>
+        r.uri.query().get("token") match {
+          case Some("secret") =>
+            val offered = upgrade.requestedProtocols
+            upgrade.handleMessages(replyingWith(identity), offered.lastOption)
+          case Some("anonymous") => HttpResponse(StatusCodes.Unauthorized)
+          case _ =>
+            HttpResponse(
+              StatusCodes.Forbidden,
+              List(RawHeader("X-Rejection-Reason", "Invalid token"))
+            )
+        }
+      case "ws" :: "fragmented" :: Nil =>
+        // Replies with the same message, one frame per character
+        upgrade.handleMessages(Flow[Message].mapAsync(1) {
+          case text: TextMessage =>
+            text.toStrict(5.seconds).map(m => TextMessage(Source(m.text.map(_.toString).toList)))
+          case binary: BinaryMessage => binary.toStrict(5.seconds)
+        })
+      case "ws" :: "binary-fragmented" :: Nil =>
+        // Replies with the same message, one frame per byte
+        upgrade.handleMessages(Flow[Message].mapAsync(1) {
+          case binary: BinaryMessage =>
+            binary
+              .toStrict(5.seconds)
+              .map(m => BinaryMessage(Source(m.data.map(ByteString(_)).toList)))
+          case text: TextMessage => text.toStrict(5.seconds)
+        })
       case "ws" :: "response-headers" :: Nil =>
         upgrade
           .handleMessages(replyingWith(identity))

@@ -13,6 +13,20 @@ class WebSocketsTest extends AnyWordSpec {
       with WebSocketsWithHandshakeHeaders
       with JsonWebSocketMessages {
 
+    val documentedWebSocket: WebSocketEndpoint[Seq[String], Option[String], String, String] =
+      webSocketEndpoint(
+        webSocketHandshakeRequest(path / "ws" / "documented")
+          .addSubprotocols(offeredSubprotocols(Some("Offered subprotocols"))),
+        webSocketHandshakeResponse.addSubprotocol(
+          selectedSubprotocol(Some("Selected subprotocol"))
+        ),
+        textWebSocketMessage,
+        textWebSocketMessage,
+        docs = EndpointDocs()
+          .withSummary(Some("Documented WebSocket"))
+          .withDescription(Some("A documented WebSocket endpoint"))
+      )
+
     val documentation: ujson.Value =
       ujson.read(
         OpenApi.stringEncoder.encode(
@@ -23,7 +37,9 @@ class WebSocketsTest extends AnyWordSpec {
             headersWebSocket,
             jsonWebSocket,
             guardedWebSocket,
-            responseHeadersWebSocket
+            responseHeadersWebSocket,
+            tokenWebSocket,
+            documentedWebSocket
           )
         )
       )
@@ -69,6 +85,22 @@ class WebSocketsTest extends AnyWordSpec {
       )
       val greeting = operation("/ws/greeting")
       assert(!greeting("responses")("101").obj.contains("headers"))
+      // Transforming the subprotocols does not change their documentation
+      val token = operation("/ws/token")
+      assert(token("parameters").arr.map(_("name").str) == Seq("Sec-WebSocket-Protocol"))
+      assert(token("responses")("101")("headers").obj.keySet == Set("Sec-WebSocket-Protocol"))
+    }
+
+    "use the documentation of the endpoint and of the subprotocols" in {
+      val documented = operation("/ws/documented")
+      assert(documented("summary").str == "Documented WebSocket")
+      assert(documented("description").str == "A documented WebSocket endpoint")
+      assert(documented("parameters")(0)("description").str == "Offered subprotocols")
+      assert(
+        documented("responses")("101")("headers")("Sec-WebSocket-Protocol")("description").str ==
+          "Selected subprotocol"
+      )
+      assert(documented.obj.contains("x-websocket"))
     }
 
     "document the headers of the opening handshake" in {

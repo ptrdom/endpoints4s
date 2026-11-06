@@ -20,10 +20,13 @@ import org.apache.pekko.http.scaladsl.model.{HttpRequest, StatusCodes}
 import org.apache.pekko.stream.scaladsl.{Flow, Keep, Sink, Source}
 import org.apache.pekko.util.ByteString
 
+import java.io.{BufferedInputStream, EOFException}
+import java.net.Socket
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.concurrent.Future
+import scala.concurrent.{Future, blocking}
 
 /** Outcome of a WebSocket exchange performed by the server test suites
   *
@@ -33,13 +36,16 @@ import scala.concurrent.Future
   * @param closeCode   Status code of the closing handshake, if the server closed the
   *                    connection with an error status code
   * @param headers     Headers of the opening handshake response (lower case names)
+  * @param closeReason Reason of the closing handshake, if the server closed the connection
+  *                    with an error status code
   */
 case class WebSocketExchange(
     status: Int,
     subprotocol: Option[String],
     replies: Seq[Message],
     closeCode: Option[Int] = None,
-    headers: Map[String, String] = Map.empty
+    headers: Map[String, String] = Map.empty,
+    closeReason: Option[String] = None
 )
 
 trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
@@ -63,6 +69,53 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
       endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
       accept: A => Either[R, B],
       reply: (A, C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Same as [[serveWebSocketEndpoint]], but with the server interpreter operation that takes
+    * an asynchronous (or effectful) implementation
+    */
+  def serveWebSocketEndpointAsync[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Same as [[serveWebSocketEndpointWithHandshake]], but with the server interpreter operation
+    * that takes an asynchronous (or effectful) implementation. `select` is called by the
+    * asynchronous computation, so that the computation fails if `select` throws an exception.
+    */
+  def serveWebSocketEndpointWithHandshakeAsync[A, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, B, C, S],
+      select: A => B,
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Same as [[serveRejectableWebSocketEndpoint]], but with the server interpreter operation
+    * that takes an asynchronous (or effectful) implementation
+    */
+  def serveRejectableWebSocketEndpointAsync[A, R, B, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Either[R, B], C, S],
+      accept: A => Either[R, B],
+      reply: (A, C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Serves the WebSocket `endpoint` with an implementation that reads the value of the header
+    * `headerName` of the opening handshake request (which is not described by the endpoint),
+    * and that replies to each message `c` with `reply(a, value, c)`
+    */
+  def serveWebSocketEndpointWithRequestHeader[A, C, S](
+      endpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      headerName: String,
+      reply: (A, Option[String], C) => S
+  )(runTests: Int => Unit): Unit
+
+  /** Serves the WebSocket `webSocketEndpoint` (see [[serveWebSocketEndpoint]]) along with the
+    * regular endpoint `httpEndpoint`, implemented by `httpImplementation`
+    */
+  def serveWebSocketAndHttpEndpoints[A, C, S, Req, Resp](
+      webSocketEndpoint: serverApi.WebSocketEndpoint[A, Unit, C, S],
+      reply: (A, C) => S,
+      httpEndpoint: serverApi.Endpoint[Req, Resp],
+      httpImplementation: Req => Resp
   )(runTests: Int => Unit): Unit
 
   /** Status code of the closing handshake when a message sent by the client can not be
@@ -115,15 +168,16 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
     upgrade.flatMap {
       case ValidUpgrade(response, subprotocol) =>
         replies
-          .map(_ => Option.empty[Int])
-          .recover { case closed: PeerClosedConnectionException => Some(closed.closeCode) }
-          .map { closeCode =>
+          .map(_ => Option.empty[PeerClosedConnectionException])
+          .recover { case closed: PeerClosedConnectionException => Some(closed) }
+          .map { closed =>
             WebSocketExchange(
               response.status.intValue(),
               subprotocol,
               received.toArray(Array.empty[Message]).toList,
-              closeCode,
-              response.headers.map(h => (h.lowercaseName(), h.value())).toMap
+              closed.map(_.closeCode),
+              response.headers.map(h => (h.lowercaseName(), h.value())).toMap,
+              closed.map(_.closeReason)
             )
           }
       case InvalidUpgradeResponse(response, _) =>
@@ -141,6 +195,78 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
 
   def text(messages: Seq[Message]): Seq[String] =
     messages.collect { case TextMessage.Strict(text) => text }
+
+  def bytes(messages: Seq[Message]): Seq[List[Byte]] =
+    messages.collect { case BinaryMessage.Strict(bytes) => bytes.toList }
+
+  /** Sends an opening handshake request over a plain socket, and returns the status code and
+    * the body of the response. Used to read the body of rejected opening handshakes, which
+    * the Pekko HTTP client does not expose.
+    */
+  def rawHandshake(port: Int, pathAndQuery: String): Future[(Int, String)] =
+    Future {
+      blocking {
+        val socket = new Socket("localhost", port)
+        try {
+          socket.setSoTimeout(patienceConfig.timeout.toMillis.toInt)
+          val request =
+            s"GET $pathAndQuery HTTP/1.1\r\n" +
+              s"Host: localhost:$port\r\n" +
+              "Upgrade: websocket\r\n" +
+              "Connection: Upgrade\r\n" +
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+              "Sec-WebSocket-Version: 13\r\n\r\n"
+          socket.getOutputStream.write(request.getBytes(StandardCharsets.US_ASCII))
+          socket.getOutputStream.flush()
+          val in = new BufferedInputStream(socket.getInputStream)
+          def readLine(): String = {
+            val line = new StringBuilder
+            var char = in.read()
+            while (char != -1 && char != '\n') {
+              if (char != '\r') line.append(char.toChar)
+              char = in.read()
+            }
+            line.toString
+          }
+          def readBytes(length: Int): Array[Byte] = {
+            val bytes = new Array[Byte](length)
+            var read = 0
+            while (read < length) {
+              val n = in.read(bytes, read, length - read)
+              if (n == -1) throw new EOFException("Incomplete response body")
+              read += n
+            }
+            bytes
+          }
+          def readChunks(): Array[Byte] = {
+            val size = Integer.parseInt(readLine().takeWhile(_ != ';').trim, 16)
+            if (size == 0) Array.empty
+            else {
+              val chunk = readBytes(size)
+              readLine() // End of the chunk
+              chunk ++ readChunks()
+            }
+          }
+          val status = readLine().split(' ')(1).toInt
+          val headers =
+            Iterator
+              .continually(readLine())
+              .takeWhile(_.nonEmpty)
+              .map { line =>
+                val (name, value) = line.splitAt(line.indexOf(':'))
+                (name.trim.toLowerCase, value.drop(1).trim)
+              }
+              .toMap
+          val body =
+            headers.get("content-length") match {
+              case Some(length)                                                 => readBytes(length.toInt)
+              case None if headers.get("transfer-encoding").contains("chunked") => readChunks()
+              case None                                                         => Array.empty[Byte]
+            }
+          (status, new String(body, StandardCharsets.UTF_8))
+        } finally socket.close()
+      }
+    }
 
   "WebSocket endpoints" should {
 
@@ -336,6 +462,246 @@ trait WebSocketsTestSuite[T <: WebSocketsTestApi] extends ServerTestBase[T] {
           text(valid.replies) shouldEqual Seq("secret:foo")
           invalid.status shouldEqual StatusCodes.BadRequest.intValue
           none.status shouldEqual StatusCodes.BadRequest.intValue
+          ()
+        }
+      }
+    }
+
+    "decode fragmented messages" in {
+      serveWebSocketEndpoint[Unit, String, String](serverApi.echoWebSocket, (_, s) => s) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/echo",
+          Seq(TextMessage(Source(List("fo", "o", "bar"))), TextMessage("baz")),
+          expectedReplies = 2
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("foobar", "baz")
+          ()
+        }
+      }
+      serveWebSocketEndpoint[Unit, Array[Byte], Array[Byte]](
+        serverApi.binaryEchoWebSocket,
+        (_, bytes) => bytes.reverse
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/binary-echo",
+          Seq(BinaryMessage(Source(List(ByteString(1, 2), ByteString(3))))),
+          expectedReplies = 1
+        )
+        whenReady(result) { result =>
+          bytes(result.replies) shouldEqual Seq(List[Byte](3, 2, 1))
+          ()
+        }
+      }
+    }
+
+    "close the connection when a message is not of the expected type" in {
+      serveWebSocketEndpoint[Unit, String, String](serverApi.echoWebSocket, (_, s) => s) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/echo",
+          Seq(TextMessage("foo"), BinaryMessage(ByteString(1)), TextMessage("bar")),
+          expectedReplies = 3
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("foo")
+          result.closeCode shouldEqual invalidMessageCloseCode
+          webSocketMessageDecodingErrors() should contain("Expected a text message")
+          ()
+        }
+      }
+    }
+
+    "close the connection with a reason that fits in a close frame" in {
+      serveWebSocketEndpoint[Unit, String, String](serverApi.invalidMessageWebSocket, (_, s) => s) {
+        port =>
+          val result =
+            exchange(s"ws://localhost:$port/ws/invalid", Seq(TextMessage("foo")), 1)
+          whenReady(result) { result =>
+            result.closeCode shouldEqual invalidMessageCloseCode
+            // The reason of a close frame can not be longer than 123 bytes, so the decoding
+            // error (200 bytes) is truncated, without splitting a character
+            if (invalidMessageCloseCode.isDefined) {
+              result.closeReason shouldEqual Some("é" * 61)
+            } else result.closeReason shouldEqual None
+            ()
+          }
+      }
+    }
+
+    "implement endpoints asynchronously" in {
+      serveWebSocketEndpointAsync[String, String, String](
+        serverApi.greetingWebSocket,
+        (name, s) => s"$s, $name!"
+      ) { port =>
+        val result =
+          exchange(s"ws://localhost:$port/ws/greeting?name=Alice", Seq(TextMessage("Hi")), 1)
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("Hi, Alice!")
+          ()
+        }
+      }
+      serveWebSocketEndpointWithHandshakeAsync[Seq[String], Option[String], String, String](
+        serverApi.subprotocolWebSocket,
+        _.lastOption,
+        (offered, _) => offered.mkString(",")
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/subprotocol",
+          Seq(TextMessage("foo")),
+          1,
+          subprotocols = Seq("b", "a")
+        )
+        whenReady(result) { result =>
+          result.subprotocol shouldEqual Some("a")
+          text(result.replies) shouldEqual Seq("b,a")
+          ()
+        }
+      }
+      serveRejectableWebSocketEndpointAsync[String, String, Unit, String, String](
+        serverApi.guardedWebSocket,
+        token => if (token == "secret") Right(()) else Left("Invalid token"),
+        (_, s) => s
+      ) { port =>
+        val accepted =
+          exchange(s"ws://localhost:$port/ws/guarded?token=secret", Seq(TextMessage("foo")), 1)
+        val rejected =
+          exchange(s"ws://localhost:$port/ws/guarded?token=wrong", Seq(TextMessage("foo")), 1)
+        whenReady(accepted.zip(rejected)) { case (accepted, rejected) =>
+          text(accepted.replies) shouldEqual Seq("foo")
+          rejected.status shouldEqual StatusCodes.Forbidden.intValue
+          rejected.headers.get("x-rejection-reason") shouldEqual Some("Invalid token")
+          ()
+        }
+      }
+    }
+
+    "reject the opening handshake with a server error when the implementation fails" in {
+      val failing: Unit => Unit = _ => throw new Exception("Implementation failure")
+      serveWebSocketEndpointWithHandshake[Unit, Unit, String, String](
+        serverApi.echoWebSocket,
+        failing,
+        (_, s) => s
+      ) { port =>
+        whenReady(exchange(s"ws://localhost:$port/ws/echo", Seq(TextMessage("foo")), 1)) { result =>
+          result.status shouldEqual StatusCodes.InternalServerError.intValue
+          ()
+        }
+      }
+      serveWebSocketEndpointWithHandshakeAsync[Unit, Unit, String, String](
+        serverApi.echoWebSocket,
+        failing,
+        (_, s) => s
+      ) { port =>
+        whenReady(exchange(s"ws://localhost:$port/ws/echo", Seq(TextMessage("foo")), 1)) { result =>
+          result.status shouldEqual StatusCodes.InternalServerError.intValue
+          ()
+        }
+      }
+    }
+
+    "send the body of the rejection of the opening handshake" in {
+      serveRejectableWebSocketEndpoint[String, String, Unit, String, String](
+        serverApi.guardedWithBodyWebSocket,
+        token => if (token == "secret") Right(()) else Left("Invalid token"),
+        (_, s) => s
+      ) { port =>
+        whenReady(rawHandshake(port, "/ws/guarded-with-body?token=wrong")) { case (status, body) =>
+          status shouldEqual StatusCodes.Forbidden.intValue
+          body shouldEqual "Invalid token"
+          ()
+        }
+      }
+    }
+
+    "reject the opening handshake with rejections combined with orElse, or select a subprotocol" in {
+      serveRejectableWebSocketEndpoint[
+        (String, Seq[String]),
+        Either[String, Unit],
+        Option[String],
+        String,
+        String
+      ](
+        serverApi.guardedSubprotocolWebSocket,
+        {
+          case ("secret", offered) => Right(offered.lastOption)
+          case ("anonymous", _)    => Left(Right(()))
+          case _                   => Left(Left("Invalid token"))
+        },
+        (_, s) => s
+      ) { port =>
+        val uri = s"ws://localhost:$port/ws/guarded-alternatives"
+        val accepted =
+          exchange(s"$uri?token=secret", Seq(TextMessage("foo")), 1, subprotocols = Seq("b", "a"))
+        val unauthorized = exchange(s"$uri?token=anonymous", Nil, 0)
+        val forbidden = exchange(s"$uri?token=wrong", Nil, 0)
+        whenReady(accepted.zip(unauthorized).zip(forbidden)) {
+          case ((accepted, unauthorized), forbidden) =>
+            accepted.subprotocol shouldEqual Some("a")
+            text(accepted.replies) shouldEqual Seq("foo")
+            unauthorized.status shouldEqual StatusCodes.Unauthorized.intValue
+            forbidden.status shouldEqual StatusCodes.Forbidden.intValue
+            forbidden.headers.get("x-rejection-reason") shouldEqual Some("Invalid token")
+            ()
+        }
+      }
+    }
+
+    "reject the opening handshake with rejections added by successive orRejection" in {
+      serveRejectableWebSocketEndpoint[String, String, Either[Unit, Unit], String, String](
+        serverApi.nestedGuardedWebSocket,
+        {
+          case "secret"    => Right(Right(()))
+          case "anonymous" => Right(Left(()))
+          case _           => Left("Invalid token")
+        },
+        (_, s) => s
+      ) { port =>
+        val uri = s"ws://localhost:$port/ws/guarded-alternatives"
+        val accepted = exchange(s"$uri?token=secret", Seq(TextMessage("foo")), 1)
+        val unauthorized = exchange(s"$uri?token=anonymous", Nil, 0)
+        val forbidden = exchange(s"$uri?token=wrong", Nil, 0)
+        whenReady(accepted.zip(unauthorized).zip(forbidden)) {
+          case ((accepted, unauthorized), forbidden) =>
+            text(accepted.replies) shouldEqual Seq("foo")
+            unauthorized.status shouldEqual StatusCodes.Unauthorized.intValue
+            forbidden.status shouldEqual StatusCodes.Forbidden.intValue
+            ()
+        }
+      }
+    }
+
+    "give access to the parts of the opening handshake request not described by the endpoint" in {
+      serveWebSocketEndpointWithRequestHeader[Unit, String, String](
+        serverApi.echoWebSocket,
+        "Origin",
+        (_, origin, s) => s"$s from ${origin.getOrElse("?")}"
+      ) { port =>
+        val result = exchange(
+          s"ws://localhost:$port/ws/echo",
+          Seq(TextMessage("foo")),
+          1,
+          headers = Seq("Origin" -> "https://example.com")
+        )
+        whenReady(result) { result =>
+          text(result.replies) shouldEqual Seq("foo from https://example.com")
+          ()
+        }
+      }
+    }
+
+    "serve WebSocket endpoints along with other endpoints" in {
+      serveWebSocketAndHttpEndpoints[String, String, String, Unit, String](
+        serverApi.greetingWebSocket,
+        (name, s) => s"$s, $name!",
+        serverApi.webSocketsHttpEndpoint,
+        _ => "ok"
+      ) { port =>
+        val webSocket =
+          exchange(s"ws://localhost:$port/ws/greeting?name=Bob", Seq(TextMessage("Hi")), 1)
+        val http = sendAndDecodeEntityAsText(HttpRequest(uri = s"http://localhost:$port/ws-http"))
+        whenReady(webSocket.zip(http)) { case (webSocket, (_, entity)) =>
+          text(webSocket.replies) shouldEqual Seq("Hi, Bob!")
+          entity shouldEqual "ok"
           ()
         }
       }

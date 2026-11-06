@@ -85,6 +85,27 @@ class FetchClientWebSocketsTest
   // Operations that are specific to this interpreter
   "Fetch WebSocket connections" should {
 
+    "be closed with a status code and a reason" in {
+      val closed = Promise[(Int, String)]()
+      client.echoWebSocket(
+        (),
+        new WebSocketHandler[Unit, String, String] {
+          override def onOpen(connection: WebSocketConnection[String], handshake: Unit): Unit =
+            connection.close(3000, "done")
+          def onMessage(connection: WebSocketConnection[String], message: String): Unit = ()
+          override def onClose(code: Int, reason: String, wasClean: Boolean): Unit = {
+            closed.trySuccess((code, reason))
+            ()
+          }
+          override def onError(error: Throwable): Unit = {
+            closed.tryFailure(error)
+            ()
+          }
+        }
+      )
+      closed.future.map(_ shouldEqual ((3000, "done")))
+    }
+
     "resolve URLs against the location of the page, if any" in {
       WebSockets.webSocketUrl("http://example.com/ws/echo", None) shouldEqual
         "ws://example.com/ws/echo"

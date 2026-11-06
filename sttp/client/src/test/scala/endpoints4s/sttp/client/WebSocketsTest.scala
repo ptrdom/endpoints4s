@@ -38,11 +38,17 @@ class WebSocketsTestHttpClient
   def call[Req, Resp](endpoint: client.Endpoint[Req, Resp], args: Req) =
     endpoint(args)
 
-  // The HttpClient backend does not expose the headers of the opening handshake response
+  // The HttpClient backend does not expose the headers of the opening handshake response (see
+  // `WebSocketsStubBackendTest` for a backend that does)
   override def exposesSelectedSubprotocol: Boolean = false
   override def exposesHandshakeResponseHeaders: Boolean = false
 
   override def decodesHandshakeRejections: Boolean = true
+  // The HttpClient backend does not expose the body of the response of a rejected opening
+  // handshake (see `WebSocketsStubBackendTest` for a backend that does)
+  override def decodesHandshakeRejectionBodies: Boolean = false
+  // `withRejection` only decodes the rejections of the outermost `orRejection`
+  override def decodesNestedHandshakeRejections: Boolean = false
 
   def isHandshakeFailure(error: Throwable): Boolean =
     error.isInstanceOf[WebSocketHandshakeException]
@@ -50,11 +56,13 @@ class WebSocketsTestHttpClient
   def isMessageDecodingFailure(error: Throwable): Boolean =
     error.isInstanceOf[WebSocketMessageDecodingException]
 
-  override def handshakeRejection[A, R, B, C, S](
+  override def exchangeOrRejection[A, R, B, C, S](
       endpoint: client.WebSocketEndpoint[A, Either[R, B], C, S],
-      a: A
-  ): Future[Option[R]] =
-    endpoint.withRejection(a)(_.close()).map(_.left.toOption)
+      a: A,
+      messages: Seq[C],
+      expectedReplies: Int
+  ): Future[Either[R, WebSocketExchange[B, S]]] =
+    endpoint.withRejection(a)(run(_, messages, expectedReplies))
 
   def exchange[A, B, C, S](
       endpoint: client.WebSocketEndpoint[A, B, C, S],
@@ -62,14 +70,20 @@ class WebSocketsTestHttpClient
       messages: Seq[C],
       expectedReplies: Int
   ): Future[WebSocketExchange[B, S]] =
-    endpoint(a) { connection =>
-      for {
-        _ <- messages.foldLeft(Future.unit)((sent, m) => sent.flatMap(_ => connection.send(m)))
-        replies <- (1 to expectedReplies).foldLeft(Future.successful(Vector.empty[S])) {
-          (replies, _) => replies.flatMap(rs => connection.receive().map(rs :+ _))
-        }
-      } yield WebSocketExchange(connection.handshake, replies)
-    }
+    endpoint(a)(run(_, messages, expectedReplies))
+
+  private def run[B, C, S](
+      connection: client.WebSocketConnection[B, C, S],
+      messages: Seq[C],
+      expectedReplies: Int
+  ): Future[WebSocketExchange[B, S]] =
+    for {
+      _ <- messages.foldLeft(Future.unit)((sent, m) => sent.flatMap(_ => connection.send(m)))
+      replies <- (1 to expectedReplies).foldLeft(Future.successful(Vector.empty[S])) {
+        (replies, _) => replies.flatMap(rs => connection.receive().map(rs :+ _))
+      }
+      _ <- connection.close()
+    } yield WebSocketExchange(connection.handshake, replies)
 
   webSocketsTestSuite()
   webSocketsWithHandshakeHeadersTestSuite()
