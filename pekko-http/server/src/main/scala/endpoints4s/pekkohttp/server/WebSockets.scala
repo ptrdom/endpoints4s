@@ -40,7 +40,7 @@ object EmptyWebSocketHandshakeResponse {
   *
   * {{{
   *   val route: Route =
-  *     chat.implementedBy(room => Flow[String].map(message => s"[$room] $message"))
+  *     chat.implementedBy(room => Flow[String].map(message => room + ": " + message))
   * }}}
   *
   * Endpoints whose opening handshake response carries information (e.g., a selected
@@ -60,7 +60,7 @@ object EmptyWebSocketHandshakeResponse {
   *   val route: Route =
   *     extractRequest { request =>
   *       val origin = request.headers.find(_.is("origin")).map(_.value())
-  *       chat.implementedBy(room => Flow[String].map(message => s"[$room] $message (from $origin)"))
+  *       chat.implementedBy(room => Flow[String].map(message => room + ": " + message + " (from " + origin + ")"))
   *     }
   * }}}
   *

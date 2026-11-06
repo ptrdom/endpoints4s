@@ -50,7 +50,7 @@ object EmptyWebSocketHandshakeResponse {
   *         routesFromEndpoints(
   *           someEndpoint.implementedBy(...),
   *           webSocketRoutesFromEndpoints(webSocketBuilder)(
-  *             chat.implementedBy(room => _.map(message => s"[$room] $message")),
+  *             chat.implementedBy(room => _.map(message => room + ": " + message)),
   *             notifications.implementedBy(...)
   *           )
   *         )
@@ -93,7 +93,7 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
     * {{{
     *   webSocketRouteWithRequest { request =>
     *     val origin = request.headers.get(ci"Origin").map(_.head.value)
-    *     chat.implementedBy(room => _.map(message => s"[$room] $message (from $origin)"))
+    *     chat.implementedBy(room => _.map(message => room + ": " + message + " (from " + origin + ")"))
     *   }
     * }}}
     *
