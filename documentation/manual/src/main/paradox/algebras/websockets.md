@@ -97,15 +97,18 @@ Clients that can read the response of a rejected opening handshake decode the re
 | Client | Rejections |
 |---|---|
 | Pekko HTTP client | decoded from the status code and headers (Pekko HTTP does not expose the body of the response, so it is decoded as empty) |
-| sttp client | decoded with `withRejection`, which returns `Left(rejection)` (`apply` fails instead) |
+| sttp client | decoded with `withRejection`, which returns `Left(rejection)` (`apply` fails instead). Backends based on `java.net.http.HttpClient` do not expose the body of the response, so it is decoded as empty |
 | http4s client | the connection fails |
 | Scala.js web (Fetch) client | `onError` is called (web browsers do not expose the response) |
 
-Since the Pekko HTTP client can not read the body of the rejection, prefer carrying the
-information of a rejection in its status code and headers, as in the example above.
+Since some clients can not read the body of the rejection, prefer carrying the information of
+a rejection in its status code and headers, as in the example above.
 
 Apply `orRejection` last: the information added to the opening handshake response afterwards
-is not carried by rejections, so clients can not decode them.
+is not carried by rejections, so clients can not decode them. To reject the opening handshake
+with several responses, combine them with `orElse` in a single `orRejection` (the sttp client
+only decodes the rejections of the outermost `orRejection`). Clients fail the connection with a
+`WebSocketHandshakeException` when a rejection can not be decoded.
 
 ## `WebSocketsWithHandshakeHeaders`
 

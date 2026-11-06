@@ -19,6 +19,7 @@ import org.apache.pekko.stream.scaladsl.{Flow, Sink}
 import org.apache.pekko.util.ByteString
 
 import scala.concurrent.Future
+import scala.util.control.NonFatal
 
 /** Settings of the WebSocket client.
   *
@@ -97,7 +98,8 @@ final case class WebSocketHandshakeRequestParts(
   * Rejections of the opening handshake (see `addWebSocketHandshakeResponseRejection`) are
   * decoded from the status code and the headers of the response that rejects the opening
   * handshake. Pekko HTTP does not expose the body of that response, so its entity is decoded
-  * as empty.
+  * as empty. If a rejection can not be decoded, the handshake fails with a
+  * [[WebSocketHandshakeException]].
   *
   * @note Pekko HTTP fails the connection if the server selects a subprotocol that was not
   *       offered, or if the client offered subprotocols and the server selected none.
@@ -301,7 +303,16 @@ trait WebSockets extends algebra.WebSockets with EndpointsWithCustomErrors {
           val httpResponse = invalid.response
           response.decodeRejection(httpResponse.status, httpResponse.headers) match {
             case Some(rejection) =>
-              rejection(httpResponse.entity).flatMap(futureFromEither)
+              rejection(httpResponse.entity)
+                .flatMap(futureFromEither)
+                .recoverWith { case NonFatal(error) =>
+                  Future.failed(
+                    new WebSocketHandshakeException(
+                      s"the rejection (status ${httpResponse.status}) can not be decoded: ${error.getMessage}",
+                      error
+                    )
+                  )
+                }
             case None =>
               httpResponse.discardEntityBytes()
               Future.failed(

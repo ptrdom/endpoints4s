@@ -11,6 +11,8 @@ import _root_.sttp.monad.MonadError
 import _root_.sttp.monad.syntax._
 import _root_.sttp.ws.{WebSocket => SttpWebSocket, WebSocketFrame}
 
+import scala.util.control.NonFatal
+
 /** Failure of the opening handshake of a WebSocket connection
   *
   * @param message Description of the failure
@@ -41,7 +43,8 @@ class WebSocketMessageDecodingException(val errors: Seq[String])
   *
   * @note Some backends (e.g., the `HttpClient` backends) do not expose the headers of the
   *       opening handshake response, in which case the selected subprotocol is always decoded
-  *       from `None`.
+  *       from `None`, nor the body of the response of a rejected opening handshake, in which
+  *       case rejections are decoded from an empty body.
   * @tparam R The monad wrapping the response. It is defined by the backend
   * @group interpreters
   */
@@ -344,18 +347,35 @@ trait WebSockets[R[_]] extends algebra.WebSockets with EndpointsWithCustomErrors
         * @return `Left(rejection)` if the server rejected the opening handshake with one of the
         *         rejections of the endpoint, or `Right(t)`, where `t` is the result of `f`.
         *         Fails with a [[WebSocketHandshakeException]] if the opening handshake failed
-        *         otherwise.
+        *         otherwise, including when the rejection can not be decoded.
+        * @note Only the outermost `orRejection` is decoded: endpoints that can be rejected with
+        *       several responses should combine them with `orElse` in a single `orRejection`.
         */
       def withRejection[T](a: A)(f: WebSocketConnection[B, C, S] => R[T]): R[Either[Rej, T]] = {
         implicit val monad: MonadError[R] = webSocketBackend.responseMonad
         endpoint.connect[Either[Rej, T]](a) { rejected =>
           endpoint.response.decodeRejection(rejected) match {
             case Some(decoded) =>
-              decoded.flatMap {
-                case Left(rejection) => monad.unit(Left(rejection))
-                case Right(_) =>
-                  monad.error(new WebSocketHandshakeException(s"status ${rejected.code}"))
-              }
+              decoded
+                .handleError { case NonFatal(error) =>
+                  monad.error(
+                    new WebSocketHandshakeException(
+                      s"the rejection (status ${rejected.code}) can not be decoded: ${error.getMessage}",
+                      error
+                    )
+                  )
+                }
+                .flatMap {
+                  case Left(rejection) => monad.unit(Left(rejection))
+                  case Right(_)        =>
+                    // The response is a rejection added by an inner `orRejection`, which can
+                    // not be returned without a connection
+                    monad.error(
+                      new WebSocketHandshakeException(
+                        s"status ${rejected.code}: rejected by an inner `orRejection`, which `withRejection` can not decode (combine the rejections with `orElse` in a single `orRejection` instead)"
+                      )
+                    )
+                }
             case None =>
               monad.error(
                 new WebSocketHandshakeException(s"status ${rejected.code}: ${rejected.body}")

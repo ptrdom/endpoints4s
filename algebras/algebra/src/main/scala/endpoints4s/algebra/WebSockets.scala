@@ -233,6 +233,16 @@ trait WebSockets extends EndpointsWithCustomErrors {
     * response (see each interpreter for the details), so prefer carrying the information of
     * the rejection in them rather than in the body.
     *
+    * To let the server reject the opening handshake with several responses, combine them with
+    * `orElse` and apply this operation once, rather than applying it several times (some
+    * clients only decode the rejections of the outermost application):
+    *
+    * {{{
+    *   webSocketHandshakeResponse.orRejection(
+    *     response(Unauthorized, emptyResponse).orElse(response(Forbidden, emptyResponse))
+    *   )
+    * }}}
+    *
     * @note Apply this operation last: the information added to the opening handshake response
     *       afterwards (e.g., a selected subprotocol) is not carried by rejections, so clients
     *       can not decode them.
